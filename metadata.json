@@ -1,0 +1,6 @@
+{
+  "name": "Warkop Digital — POS & Kitchen Suite",
+  "description": "Aplikasi kasir POS, Kitchen Display System (KDS), pelacakan pesanan pelanggan, serta rekap omzet dan manajemen stok untuk warkop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
