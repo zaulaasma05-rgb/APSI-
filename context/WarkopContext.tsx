@@ -115,6 +115,7 @@ interface WarkopContextValue {
   googleUser: GoogleUserInfo | null;
   googleAuthenticated: boolean;
   isGoogleLoggingIn: boolean;
+  sheetProviderMode: boolean;
   signInWithGoogle: () => Promise<boolean>;
   signOutGoogle: () => Promise<void>;
   sheetConnection: SheetConnection | null;
@@ -168,6 +169,24 @@ interface WarkopContextValue {
 const SHEET_META_KEY = 'warkop_digital_sheet_meta_v1';
 const SSR_BASELINE_NOW = 1795834938000;
 
+function orderToRow(o: Order): string[] {
+  const modeLabel =
+    o.diningMode === 'dine-in' ? 'Dine-In' : o.diningMode === 'takeaway' ? 'Bungkus' : 'Ojol';
+  return [
+    o.trxId,
+    o.id,
+    formatDateWIB(o.createdAt),
+    formatTimeWIB(o.createdAt),
+    `${o.customerName} (${modeLabel})`,
+    o.items.map((it) => `${it.quantity}x ${it.name}`).join(', '),
+    String(o.subtotal),
+    String(o.tax),
+    String(o.total),
+    o.paymentMethod === 'cash' ? 'Tunai' : 'QRIS',
+    o.cashierName,
+  ];
+}
+
 const WarkopContext = createContext<WarkopContextValue | null>(null);
 
 function buildDefaultState(): PersistedState {
@@ -200,6 +219,9 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   const [isGoogleLoggingIn, setIsGoogleLoggingIn] = useState(false);
   const [sheetConnection, setSheetConnection] = useState<SheetConnection | null>(null);
   const [isSheetBusy, setIsSheetBusy] = useState(false);
+  const [sheetProviderMode, setSheetProviderMode] = useState(false);
+  const sheetProviderModeRef = useRef(false);
+  const sheetConnectionRef = useRef<SheetConnection | null>(null);
 
   // Kasir Auth states (session token kept strictly in JS state/ref memory)
   const [cashierName, setCashierName] = useState<string>('Staf Kasir');
@@ -275,10 +297,40 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Initialize Firebase Google Auth listener
+  // Initialize Firebase Google Auth listener + check Server Provider Sheet mode
   useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/sheets');
+        const data = await res.json();
+        if (active && data.providerMode && data.spreadsheetId) {
+          sheetProviderModeRef.current = true;
+          setSheetProviderMode(true);
+          setGoogleUser({
+            uid: 'provider-service-account',
+            displayName: 'Akun Penyedia WARKOP POINT',
+            email: data.providerEmail || 'warkoppoint.dpk@gmail.com',
+          });
+          setGoogleAuthenticated(true);
+          const conn: SheetConnection = {
+            spreadsheetId: data.spreadsheetId,
+            title: data.title || 'Rekap Penjualan WARKOP POINT',
+            sheetTitle: data.sheetTitle || 'Penjualan',
+            spreadsheetUrl: data.spreadsheetUrl,
+            autoSyncConfirmed: true,
+          };
+          sheetConnectionRef.current = conn;
+          setSheetConnection(conn);
+        }
+      } catch {
+        // Fallback to client Google Auth
+      }
+    })();
+
     const unsubscribe = initAuth(
       (user) => {
+        if (sheetProviderModeRef.current) return;
         setGoogleUser({
           uid: user.uid,
           displayName: user.displayName || user.email || 'Staf Kasir',
@@ -288,11 +340,15 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         setGoogleAuthenticated(true);
       },
       () => {
+        if (sheetProviderModeRef.current) return;
         setGoogleUser(null);
         setGoogleAuthenticated(false);
       }
     );
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   // Check Kasir passcode configuration on server
@@ -555,6 +611,30 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         });
 
         playKitchenChime();
+        if (sheetProviderModeRef.current && sheetConnectionRef.current) {
+          const activeConn = sheetConnectionRef.current;
+          void (async () => {
+            try {
+              const res = await fetch('/api/sheets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  action: 'append',
+                  spreadsheetId: activeConn.spreadsheetId,
+                  sheetTitle: activeConn.sheetTitle,
+                  rows: [orderToRow(createdOrder)],
+                }),
+              });
+              if (res.ok && createdOrder.docId) {
+                await updateDoc(doc(db, 'orders', createdOrder.docId), {
+                  sheetSynced: true,
+                });
+              }
+            } catch {
+              // Non-blocking: order remains unsynced and can be retried from Owner Recap
+            }
+          })();
+        }
         return createdOrder;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, 'orders');
@@ -836,6 +916,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   }, [showToast]);
 
   const saveSheetConnection = useCallback((conn: SheetConnection | null) => {
+    sheetConnectionRef.current = conn;
     setSheetConnection(conn);
     try {
       if (conn) {
@@ -848,10 +929,22 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const buildSheetHeaders = async (): Promise<HeadersInit | null> => {
+    if (sheetProviderModeRef.current) {
+      return { 'Content-Type': 'application/json' };
+    }
+    const token = await getAccessToken();
+    if (!token) return null;
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+  };
+
   const createSalesSpreadsheet = useCallback(
     async (title?: string): Promise<SheetConnection | null> => {
-      const token = await getAccessToken();
-      if (!token) {
+      const headers = await buildSheetHeaders();
+      if (!headers) {
         showToast('Sesi Google berakhir. Silakan login ulang dengan Google.', 'warning');
         setGoogleAuthenticated(false);
         return null;
@@ -860,10 +953,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/sheets', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: JSON.stringify({ action: 'create', title }),
         });
         const data = await res.json();
@@ -893,8 +983,8 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
 
   const connectExistingSpreadsheet = useCallback(
     async (idOrUrl: string): Promise<SheetConnection | null> => {
-      const token = await getAccessToken();
-      if (!token) {
+      const headers = await buildSheetHeaders();
+      if (!headers) {
         showToast('Sesi Google berakhir. Silakan login ulang dengan Google.', 'warning');
         setGoogleAuthenticated(false);
         return null;
@@ -903,10 +993,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/sheets', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: JSON.stringify({ action: 'verify', spreadsheetId: idOrUrl }),
         });
         const data = await res.json();
@@ -947,44 +1034,24 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     showToast('Koneksi Google Sheet diputuskan.', 'info');
   }, [saveSheetConnection, showToast]);
 
-  const orderToRow = (o: Order): string[] => {
-    const modeLabel =
-      o.diningMode === 'dine-in' ? 'Dine-In' : o.diningMode === 'takeaway' ? 'Bungkus' : 'Ojol';
-    return [
-      o.trxId,
-      o.id,
-      formatDateWIB(o.createdAt),
-      formatTimeWIB(o.createdAt),
-      `${o.customerName} (${modeLabel})`,
-      o.items.map((it) => `${it.quantity}x ${it.name}`).join(', '),
-      String(o.subtotal),
-      String(o.tax),
-      String(o.total),
-      o.paymentMethod === 'cash' ? 'Tunai' : 'QRIS',
-      o.cashierName,
-    ];
-  };
-
   const appendOrderToSheet = useCallback(
     async (order: Order): Promise<{ ok: boolean; error?: string }> => {
-      if (!sheetConnection) {
+      const activeConn = sheetConnection || sheetConnectionRef.current;
+      if (!activeConn) {
         return { ok: false, error: 'Google Sheet belum dihubungkan.' };
       }
-      const token = await getAccessToken();
-      if (!token) {
+      const headers = await buildSheetHeaders();
+      if (!headers) {
         return { ok: false, error: 'Token Google tidak aktif, silakan login ulang.' };
       }
       try {
         const res = await fetch('/api/sheets', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: JSON.stringify({
             action: 'append',
-            spreadsheetId: sheetConnection.spreadsheetId,
-            sheetTitle: sheetConnection.sheetTitle,
+            spreadsheetId: activeConn.spreadsheetId,
+            sheetTitle: activeConn.sheetTitle,
             rows: [orderToRow(order)],
           }),
         });
@@ -1005,11 +1072,12 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     async (
       ordersToExport: Order[]
     ): Promise<{ ok: boolean; count?: number; error?: string }> => {
-      if (!sheetConnection) {
+      const activeConn = sheetConnection || sheetConnectionRef.current;
+      if (!activeConn) {
         return { ok: false, error: 'Hubungkan Google Sheet terlebih dahulu.' };
       }
-      const token = await getAccessToken();
-      if (!token) {
+      const headers = await buildSheetHeaders();
+      if (!headers) {
         return { ok: false, error: 'Token Google tidak aktif, silakan login Google ulang.' };
       }
       if (ordersToExport.length === 0) {
@@ -1020,14 +1088,11 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         const exportedIds = new Set(ordersToExport.map((o) => o.id));
         const res = await fetch('/api/sheets', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: JSON.stringify({
             action: 'append',
-            spreadsheetId: sheetConnection.spreadsheetId,
-            sheetTitle: sheetConnection.sheetTitle,
+            spreadsheetId: activeConn.spreadsheetId,
+            sheetTitle: activeConn.sheetTitle,
             rows: ordersToExport.map(orderToRow),
           }),
         });
@@ -1293,6 +1358,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         googleUser,
         googleAuthenticated,
         isGoogleLoggingIn,
+        sheetProviderMode,
         signInWithGoogle,
         signOutGoogle,
         sheetConnection,

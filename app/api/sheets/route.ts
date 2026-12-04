@@ -1,6 +1,103 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 const SPREADSHEET_ID_REGEX = /^[a-zA-Z0-9-_]{10,120}$/;
+const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+
+interface ServiceAccountConfig {
+  clientEmail: string;
+  privateKey: string;
+  spreadsheetId: string | null;
+  providerEmail: string;
+}
+
+let cachedServiceToken: { token: string; expiresAt: number } | null = null;
+
+function getServiceAccountConfig(): ServiceAccountConfig | null {
+  let clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim() || '';
+  let privateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim() || '';
+
+  const rawJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.client_email) clientEmail = parsed.client_email.trim();
+      if (parsed.private_key) privateKey = parsed.private_key.trim();
+    } catch {
+      return null;
+    }
+  }
+
+  if (!clientEmail || !privateKey) return null;
+  privateKey = privateKey.replace(/\\n/g, '\n');
+
+  const rawSheetId = process.env.GOOGLE_SHEET_ID?.trim() || '';
+  const spreadsheetId = rawSheetId ? extractSpreadsheetId(rawSheetId) : null;
+  const providerEmail =
+    process.env.GOOGLE_PROVIDER_EMAIL?.trim() || 'warkoppoint.dpk@gmail.com';
+
+  return { clientEmail, privateKey, spreadsheetId, providerEmail };
+}
+
+async function getServiceAccountAccessToken(
+  cfg: ServiceAccountConfig
+): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (cachedServiceToken && cachedServiceToken.expiresAt - 60 > nowSec) {
+    return cachedServiceToken.token;
+  }
+
+  const header = Buffer.from(
+    JSON.stringify({ alg: 'RS256', typ: 'JWT' })
+  ).toString('base64url');
+  const claim = Buffer.from(
+    JSON.stringify({
+      iss: cfg.clientEmail,
+      scope: SHEETS_SCOPE,
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  ).toString('base64url');
+
+  const signingInput = `${header}.${claim}`;
+  const signature = crypto
+    .createSign('RSA-SHA256')
+    .update(signingInput)
+    .sign(cfg.privateKey, 'base64url');
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${signingInput}.${signature}`,
+    }),
+  });
+
+  const data = (await res.json()) as {
+    access_token?: string;
+    expires_in?: number;
+    error_description?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.access_token) {
+    throw new Error(
+      data.error_description ||
+        data.error ||
+        'Gagal mendapatkan token Service Account Google.'
+    );
+  }
+
+  cachedServiceToken = {
+    token: data.access_token,
+    expiresAt: nowSec + (data.expires_in || 3600),
+  };
+  return data.access_token;
+}
 
 const SHEET_HEADERS = [
   'ID Transaksi',
@@ -23,13 +120,77 @@ function extractSpreadsheetId(input: string): string | null {
   return SPREADSHEET_ID_REGEX.test(candidate) ? candidate : null;
 }
 
-export async function POST(req: NextRequest) {
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return NextResponse.json(
-      { error: 'Token autentikasi Google diperlukan.' },
-      { status: 401 }
+export async function GET() {
+  const cfg = getServiceAccountConfig();
+  if (!cfg || !cfg.spreadsheetId) {
+    return NextResponse.json({ providerMode: false });
+  }
+
+  try {
+    const token = await getServiceAccountAccessToken(cfg);
+    const metaRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${cfg.spreadsheetId}?fields=properties.title,sheets.properties.title`,
+      { headers: { Authorization: `Bearer ${token}` } }
     );
+    const meta = await metaRes.json();
+    if (!metaRes.ok) {
+      return NextResponse.json(
+        {
+          providerMode: false,
+          error: meta?.error?.message || 'Spreadsheet penyedia tidak dapat diakses.',
+        },
+        { status: metaRes.status }
+      );
+    }
+
+    const firstSheetTitle = meta.sheets?.[0]?.properties?.title || 'Penjualan';
+    return NextResponse.json({
+      providerMode: true,
+      providerEmail: cfg.providerEmail,
+      spreadsheetId: cfg.spreadsheetId,
+      title: meta.properties?.title || 'Rekap Penjualan WARKOP POINT',
+      sheetTitle: firstSheetTitle,
+      spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${cfg.spreadsheetId}`,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        providerMode: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menghubungkan akun penyedia Google Sheets.',
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const cfg = getServiceAccountConfig();
+  let authHeader = req.headers.get('Authorization');
+
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    if (!cfg) {
+      return NextResponse.json(
+        { error: 'Token autentikasi Google diperlukan.' },
+        { status: 401 }
+      );
+    }
+    try {
+      const token = await getServiceAccountAccessToken(cfg);
+      authHeader = `Bearer ${token}`;
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Gagal autentikasi akun penyedia Google.',
+        },
+        { status: 500 }
+      );
+    }
   }
 
   let body: {
@@ -100,7 +261,9 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'verify') {
-    const safeId = extractSpreadsheetId(body.spreadsheetId || '');
+    const safeId = extractSpreadsheetId(
+      body.spreadsheetId || cfg?.spreadsheetId || ''
+    );
     if (!safeId) {
       return NextResponse.json(
         { error: 'ID atau URL Google Spreadsheet tidak valid.' },
@@ -140,7 +303,9 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'append') {
-    const safeId = extractSpreadsheetId(body.spreadsheetId || '');
+    const safeId = extractSpreadsheetId(
+      body.spreadsheetId || cfg?.spreadsheetId || ''
+    );
     if (!safeId) {
       return NextResponse.json(
         { error: 'ID Google Spreadsheet tidak valid.' },

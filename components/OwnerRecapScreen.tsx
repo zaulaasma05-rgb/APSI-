@@ -49,6 +49,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     googleUser,
     googleAuthenticated,
     isGoogleLoggingIn,
+    sheetProviderMode,
     signInWithGoogle,
     signOutGoogle,
     sheetConnection,
@@ -1226,14 +1227,20 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                       {googleUser?.email}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void signOutGoogle()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 font-semibold shrink-0 transition-colors"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Keluar</span>
-                  </button>
+                  {sheetProviderMode ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-primary-fixed/50 text-primary font-bold text-[11px] shrink-0">
+                      Akun Penyedia Aktif
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void signOutGoogle()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 font-semibold shrink-0 transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Keluar</span>
+                    </button>
+                  )}
                 </div>
 
                 {sheetConnection ? (
@@ -1282,16 +1289,18 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                       </span>
                     </button>
 
-                    <div className="pt-2 border-t border-surface-container flex justify-between items-center text-xs">
-                      <span className="text-on-surface-variant">Kelola koneksi sheet</span>
-                      <button
-                        type="button"
-                        onClick={disconnectSheet}
-                        className="text-error font-semibold hover:underline"
-                      >
-                        Putuskan / Ganti Sheet
-                      </button>
-                    </div>
+                    {!sheetProviderMode && (
+                      <div className="pt-2 border-t border-surface-container flex justify-between items-center text-xs">
+                        <span className="text-on-surface-variant">Kelola koneksi sheet</span>
+                        <button
+                          type="button"
+                          onClick={disconnectSheet}
+                          className="text-error font-semibold hover:underline"
+                        >
+                          Putuskan / Ganti Sheet
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
