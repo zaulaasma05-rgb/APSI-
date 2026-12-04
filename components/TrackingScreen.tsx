@@ -5,7 +5,6 @@ import {
   Search,
   Check,
   ChefHat,
-  BellRing,
   CheckCircle2,
   Clock,
   Star,
@@ -19,7 +18,7 @@ import { formatDurationParts, formatTimeWIB } from '@/lib/format';
 import MenuVisual from './MenuVisual';
 
 const STEPS: {
-  key: OrderStatus;
+  key: Exclude<OrderStatus, 'ready'>;
   title: string;
   desc: string;
   Icon: React.ComponentType<{ className?: string }>;
@@ -37,14 +36,8 @@ const STEPS: {
     Icon: ChefHat,
   },
   {
-    key: 'ready',
-    title: '3. Siap Diambil',
-    desc: 'Pesanan siap disajikan',
-    Icon: BellRing,
-  },
-  {
     key: 'completed',
-    title: '4. Selesai',
+    title: '3. Selesai',
     desc: 'Selamat menikmati!',
     Icon: CheckCircle2,
   },
@@ -53,9 +46,11 @@ const STEPS: {
 const STATUS_INDEX: Record<OrderStatus, number> = {
   pending: 0,
   preparing: 1,
-  ready: 2,
-  completed: 3,
+  ready: 1,
+  completed: 2,
 };
+
+const COMPLETED_TRACKING_TTL_MS = 5 * 60 * 1000;
 
 export default function TrackingScreen() {
   const {
@@ -72,33 +67,41 @@ export default function TrackingScreen() {
   const [feedbackComment, setFeedbackComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
 
+  const visibleOrders = useMemo(() => {
+    return orders.filter((order) => {
+      if (order.status !== 'completed') return true;
+      const completedRef = order.completedAt ?? order.readyAt ?? order.createdAt;
+      return now - completedRef < COMPLETED_TRACKING_TTL_MS;
+    });
+  }, [orders, now]);
+
   const activeAndRecentOrders = useMemo(() => {
-    return [...orders].sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
-  }, [orders]);
+    return [...visibleOrders].sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+  }, [visibleOrders]);
 
   const trackedOrder = useMemo<Order | null>(() => {
-    if (orders.length === 0) return null;
+    if (visibleOrders.length === 0) return null;
     const clean = searchQuery.trim().toLowerCase().replace(/^#/, '');
     if (clean) {
-      const byId = orders.find((o) => o.id.toLowerCase().replace(/^#/, '') === clean);
+      const byId = visibleOrders.find((o) => o.id.toLowerCase().replace(/^#/, '') === clean);
       if (byId) return byId;
-      const byCustomer = orders.find((o) =>
+      const byCustomer = visibleOrders.find((o) =>
         o.customerName.toLowerCase().includes(clean)
       );
       if (byCustomer) return byCustomer;
       return null;
     }
     return (
-      orders.find((o) => o.id === selectedOrderId) ||
-      orders.find((o) => o.status !== 'completed') ||
-      orders[0] ||
+      visibleOrders.find((o) => o.id === selectedOrderId) ||
+      visibleOrders.find((o) => o.status !== 'completed') ||
+      visibleOrders[0] ||
       null
     );
-  }, [orders, searchQuery, selectedOrderId]);
+  }, [visibleOrders, searchQuery, selectedOrderId]);
 
   const handleSelectChip = (order: Order) => {
     setSelectedOrderId(order.id);
-    setSearchQuery(order.customerName);
+    setSearchQuery('');
     setFeedbackSent(false);
   };
 
@@ -117,7 +120,7 @@ export default function TrackingScreen() {
   };
 
   const currentStepIdx = trackedOrder ? STATUS_INDEX[trackedOrder.status] : 0;
-  const progressPercent = [16, 50, 84, 100][currentStepIdx];
+  const progressPercent = [10, 50, 100][currentStepIdx] ?? 10;
 
   const getStatusHeadline = (status: OrderStatus) => {
     switch (status) {
@@ -127,14 +130,10 @@ export default function TrackingScreen() {
           body: 'Pesanan atas nama Anda sudah tercatat dari kasir dan menunggu diproses barista/dapur.',
         };
       case 'preparing':
+      case 'ready':
         return {
           title: 'Pesanan Sedang Diproses!',
           body: 'Barista & dapur sedang meracik pesanan Anda sesuai catatan. Mohon tunggu sejenak.',
-        };
-      case 'ready':
-        return {
-          title: 'Pesanan Sudah Siap Diambil!',
-          body: 'Silakan ambil pesanan Anda di counter atau kru kami segera menyajikannya.',
         };
       case 'completed':
         return {
@@ -195,7 +194,7 @@ export default function TrackingScreen() {
         )}
       </div>
 
-      {orders.length === 0 ? (
+      {visibleOrders.length === 0 ? (
         <div className="bg-surface-lowest rounded-2xl p-12 border border-surface-highest text-center flex flex-col items-center gap-2">
           <Coffee className="w-10 h-10 text-primary" />
           <p className="font-display font-bold text-base text-on-surface">
@@ -254,11 +253,9 @@ export default function TrackingScreen() {
                   <p className="font-display font-bold text-sm tabular-nums">
                     {trackedOrder.status === 'pending'
                       ? 'Dalam Antrian'
-                      : trackedOrder.status === 'preparing'
-                      ? 'Sedang Diproses'
-                      : trackedOrder.status === 'ready'
-                      ? 'Siap Diambil'
-                      : 'Selesai'}
+                      : trackedOrder.status === 'completed'
+                      ? 'Selesai'
+                      : 'Sedang Diproses'}
                     {trackedOrder.status !== 'completed' &&
                       ` · ${formatDurationParts(trackedOrder.createdAt, now).minutes} Menit`}
                   </p>
@@ -266,16 +263,16 @@ export default function TrackingScreen() {
               </div>
             </div>
 
-            {/* 4-Stage Stepper & Progress Bar */}
+            {/* 3-Stage Stepper & Progress Bar */}
             <div className="relative py-2">
-              <div className="hidden sm:block absolute top-8 left-12 right-12 h-1.5 bg-surface-container rounded-full overflow-hidden">
+              <div className="hidden sm:block absolute top-8 left-[16.666%] right-[16.666%] h-1.5 bg-surface-container rounded-full overflow-hidden">
                 <div
                   className="h-full bg-primary rounded-full transition-all duration-500"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 relative z-10">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 relative z-10">
                 {STEPS.map((step, idx) => {
                   const isDone = idx < currentStepIdx;
                   const isCurrent = idx === currentStepIdx;
@@ -399,11 +396,9 @@ export default function TrackingScreen() {
                       <span className="text-xs font-bold text-primary bg-primary-fixed/50 px-2.5 py-1 rounded-lg shrink-0">
                         {trackedOrder.status === 'pending'
                           ? 'Menunggu'
-                          : trackedOrder.status === 'preparing'
-                          ? 'Diracik'
-                          : trackedOrder.status === 'ready'
-                          ? 'Siap'
-                          : 'Selesai'}
+                          : trackedOrder.status === 'completed'
+                          ? 'Selesai'
+                          : 'Diracik'}
                       </span>
                     </div>
                   );

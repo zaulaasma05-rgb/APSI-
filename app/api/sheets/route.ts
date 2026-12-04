@@ -2,6 +2,20 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const SPREADSHEET_ID_REGEX = /^[a-zA-Z0-9-_]{10,120}$/;
 
+const SHEET_HEADERS = [
+  'ID Transaksi',
+  'No Antrean',
+  'Tanggal Transaksi',
+  'Waktu (WIB)',
+  'Nama Customer & Layanan',
+  'Daftar Item',
+  'Subtotal',
+  'PB1 (10%)',
+  'Total',
+  'Metode Bayar',
+  'Kasir',
+];
+
 function extractSpreadsheetId(input: string): string | null {
   const trimmed = input.trim();
   const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
@@ -63,7 +77,7 @@ export async function POST(req: NextRequest) {
     // Write header row
     await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${newId}/values/${encodeURIComponent(
-        `${actualSheetTitle}!A1:J1`
+        `${actualSheetTitle}!A1:K1`
       )}?valueInputOption=USER_ENTERED`,
       {
         method: 'PUT',
@@ -72,20 +86,7 @@ export async function POST(req: NextRequest) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          values: [
-            [
-              'ID Transaksi',
-              'No Antrean',
-              'Waktu (WIB)',
-              'Nama Customer & Layanan',
-              'Daftar Item',
-              'Subtotal',
-              'PB1 (10%)',
-              'Total',
-              'Metode Bayar',
-              'Kasir',
-            ],
-          ],
+          values: [SHEET_HEADERS],
         }),
       }
     );
@@ -179,9 +180,47 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Ensure header row exists on empty sheets (or empty legacy 10-col header without data)
+    try {
+      const headerCheckRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodeURIComponent(
+          `${targetSheetTitle}!A1:K2`
+        )}`,
+        { headers: { Authorization: authHeader } }
+      );
+      if (headerCheckRes.ok) {
+        const headerData = await headerCheckRes.json();
+        const existingValues: string[][] = Array.isArray(headerData.values)
+          ? headerData.values
+          : [];
+        const isEmptySheet = existingValues.length === 0;
+        const isEmptyLegacyHeaderOnly =
+          existingValues.length === 1 &&
+          existingValues[0][0] === 'ID Transaksi' &&
+          existingValues[0][2] === 'Waktu (WIB)';
+        if (isEmptySheet || isEmptyLegacyHeaderOnly) {
+          await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodeURIComponent(
+              `${targetSheetTitle}!A1:K1`
+            )}?valueInputOption=USER_ENTERED`,
+            {
+              method: 'PUT',
+              headers: {
+                Authorization: authHeader,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ values: [SHEET_HEADERS] }),
+            }
+          );
+        }
+      }
+    } catch {
+      // Non-blocking header check
+    }
+
     const appendRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${safeId}/values/${encodeURIComponent(
-        `${targetSheetTitle}!A:J`
+        `${targetSheetTitle}!A:K`
       )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
       {
         method: 'POST',

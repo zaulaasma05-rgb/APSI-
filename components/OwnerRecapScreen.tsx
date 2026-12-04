@@ -20,10 +20,11 @@ import {
   RefreshCw,
   LogOut,
   CheckCircle2,
+  Trash2,
 } from 'lucide-react';
 import { MenuCategory, MenuStation, Order, PeriodFilter } from '@/types/warkop';
 import { useWarkop } from '@/context/WarkopContext';
-import { formatRupiah, formatTimeWIB } from '@/lib/format';
+import { formatDateWIB, formatRupiah, formatTimeWIB } from '@/lib/format';
 
 interface OwnerRecapScreenProps {
   onOpenReceipt: (order: Order) => void;
@@ -40,6 +41,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     toggleMenuAvailability,
     toggleIngredientAvailability,
     addMenuItem,
+    deleteMenuItem,
     lockOwnerSession,
     resetKasirCodeByOwner,
     resetBaristaCodeByOwner,
@@ -541,7 +543,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span className="font-medium text-on-surface tabular-nums block">
-                        {formatTimeWIB(o.createdAt)}
+                        {formatDateWIB(o.createdAt)} · {formatTimeWIB(o.createdAt)}
                       </span>
                       <span className="text-[11px] text-on-surface-variant">
                         {o.cashierName}
@@ -760,8 +762,20 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
           </div>
 
           <div className="flex flex-col gap-2 max-h-[540px] overflow-y-auto pr-0.5">
-            {stockTab === 'menu'
-              ? filteredMenuStock.map((item) => {
+            {stockTab === 'menu' ? (
+              filteredMenuStock.length === 0 ? (
+                <div className="p-8 rounded-xl bg-surface-low text-center flex flex-col items-center gap-2">
+                  <p className="text-xs font-semibold text-on-surface">
+                    {menuItems.length === 0
+                      ? 'Belum ada menu produk terdaftar.'
+                      : 'Menu tidak ditemukan.'}
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Klik tombol &ldquo;Menu Baru&rdquo; di atas untuk menambahkan menu Anda.
+                  </p>
+                </div>
+              ) : (
+                filteredMenuStock.map((item) => {
                   const status = isMenuItemAvailable(item);
                   const blockedByIngredient = item.available && !status.available;
 
@@ -818,11 +832,31 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                             }`}
                           />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteMenuItem(item.id);
+                            showToast(`Menu "${item.name}" dihapus.`, 'info');
+                          }}
+                          aria-label={`Hapus menu ${item.name}`}
+                          title={`Hapus ${item.name}`}
+                          className="p-1.5 rounded-lg text-on-surface-variant hover:text-error hover:bg-error-container/30 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );
                 })
-              : filteredIngredients.map((ing) => {
+              )
+            ) : filteredIngredients.length === 0 ? (
+              <div className="p-8 rounded-xl bg-surface-low text-center">
+                <p className="text-xs text-on-surface-variant">
+                  Belum ada data bahan baku.
+                </p>
+              </div>
+            ) : (
+              filteredIngredients.map((ing) => {
                   const dependentMenus = menuItems.filter((m) =>
                     m.ingredientIds.includes(ing.id)
                   );
@@ -893,7 +927,8 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                       )}
                     </div>
                   );
-                })}
+                })
+            )}
           </div>
         </div>
       </div>

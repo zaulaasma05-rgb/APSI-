@@ -597,8 +597,15 @@ export default function KdsScreen() {
             </div>
 
             <div className="p-4 overflow-y-auto flex flex-col gap-2">
-              {reportTab === 'menu'
-                ? filteredReportMenus.map((m) => {
+              {reportTab === 'menu' ? (
+                filteredReportMenus.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant text-center py-6 bg-surface-low rounded-xl">
+                    {menuItems.length === 0
+                      ? 'Belum ada menu produk terdaftar.'
+                      : 'Menu tidak ditemukan.'}
+                  </p>
+                ) : (
+                  filteredReportMenus.map((m) => {
                     const st = isMenuItemAvailable(m);
                     return (
                       <div
@@ -643,7 +650,13 @@ export default function KdsScreen() {
                       </div>
                     );
                   })
-                : filteredReportIngredients.map((ing) => (
+                )
+              ) : filteredReportIngredients.length === 0 ? (
+                <p className="text-xs text-on-surface-variant text-center py-6 bg-surface-low rounded-xl">
+                  Belum ada data bahan baku.
+                </p>
+              ) : (
+                filteredReportIngredients.map((ing) => (
                     <div
                       key={ing.id}
                       className={`p-3 rounded-xl flex items-center justify-between gap-3 ${
@@ -681,7 +694,8 @@ export default function KdsScreen() {
                         {ing.available ? 'Tandai Habis' : 'Aktifkan Lagi'}
                       </button>
                     </div>
-                  ))}
+                ))
+              )}
             </div>
           </div>
         </div>

@@ -5,7 +5,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2, Info, AlertTriangle } from 'lucide-react';
 import { Order, TabKey } from '@/types/warkop';
 import { WarkopProvider, useWarkop } from '@/context/WarkopContext';
-import PortalGate from './PortalGate';
 import CashierAuthGate from './CashierAuthGate';
 import BaristaAuthGate from './BaristaAuthGate';
 import OwnerAuthGate from './OwnerAuthGate';
@@ -23,14 +22,8 @@ function WarkopShell() {
     baristaAuthenticated,
     ownerAuthenticated,
   } = useWarkop();
-  const [enteredPortal, setEnteredPortal] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('pos');
+  const [activeTab, setActiveTab] = useState<TabKey>('tracking');
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
-
-  const handleEnterFromPortal = (tab: TabKey) => {
-    setActiveTab(tab);
-    setEnteredPortal(true);
-  };
 
   const isAuthorizedForCurrentTab =
     activeTab === 'tracking' ||
@@ -40,52 +33,49 @@ function WarkopShell() {
 
   return (
     <div className="min-h-screen bg-surface text-on-surface">
-      {!enteredPortal ? (
-        <PortalGate onEnterTab={handleEnterFromPortal} />
-      ) : (
-        <div className="min-h-screen flex flex-col min-w-0">
-          <TopBar
-            activeTab={activeTab}
-            isAuthorized={isAuthorizedForCurrentTab}
-            onBackToPortal={() => setEnteredPortal(false)}
-          />
+      <div className="min-h-screen flex flex-col min-w-0">
+        <TopBar
+          activeTab={activeTab}
+          isAuthorized={isAuthorizedForCurrentTab}
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onBackToTracking={() => setActiveTab('tracking')}
+        />
 
-          <main className="flex-1 w-full">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              >
-                {activeTab === 'pos' &&
-                  (kasirAuthenticated ? (
-                    <PosScreen onOrderCreated={(order) => setReceiptOrder(order)} />
-                  ) : (
-                    <CashierAuthGate onBackToPortal={() => setEnteredPortal(false)} />
-                  ))}
+        <main className="flex-1 w-full">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {activeTab === 'tracking' && <TrackingScreen />}
 
-                {activeTab === 'kds' &&
-                  (baristaAuthenticated ? (
-                    <KdsScreen />
-                  ) : (
-                    <BaristaAuthGate onBackToPortal={() => setEnteredPortal(false)} />
-                  ))}
+              {activeTab === 'pos' &&
+                (kasirAuthenticated ? (
+                  <PosScreen onOrderCreated={(order) => setReceiptOrder(order)} />
+                ) : (
+                  <CashierAuthGate onBackToPortal={() => setActiveTab('tracking')} />
+                ))}
 
-                {activeTab === 'tracking' && <TrackingScreen />}
+              {activeTab === 'kds' &&
+                (baristaAuthenticated ? (
+                  <KdsScreen />
+                ) : (
+                  <BaristaAuthGate onBackToPortal={() => setActiveTab('tracking')} />
+                ))}
 
-                {activeTab === 'rekap' &&
-                  (ownerAuthenticated ? (
-                    <OwnerRecapScreen onOpenReceipt={(order) => setReceiptOrder(order)} />
-                  ) : (
-                    <OwnerAuthGate onBackToPortal={() => setEnteredPortal(false)} />
-                  ))}
-              </motion.div>
-            </AnimatePresence>
-          </main>
-        </div>
-      )}
+              {activeTab === 'rekap' &&
+                (ownerAuthenticated ? (
+                  <OwnerRecapScreen onOpenReceipt={(order) => setReceiptOrder(order)} />
+                ) : (
+                  <OwnerAuthGate onBackToPortal={() => setActiveTab('tracking')} />
+                ))}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
 
       {/* Receipt Preview & Print Modal (for Kasir & Owner) */}
       <ReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />

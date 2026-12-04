@@ -26,6 +26,7 @@ import {
   DiningMode,
   MenuCategory,
   MenuItem,
+  MenuStation,
   Order,
   PaymentMethod,
 } from '@/types/warkop';
@@ -60,6 +61,7 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
     now,
     isMenuItemAvailable,
     createOrder,
+    addMenuItem,
     showToast,
     cashierName,
     lockKasirSession,
@@ -82,6 +84,29 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
 
   // Kitchen availability modal
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false);
+
+  // Add Menu modal
+  const [addMenuModalOpen, setAddMenuModalOpen] = useState(false);
+  const [newMenuName, setNewMenuName] = useState('');
+  const [newMenuCategory, setNewMenuCategory] = useState<MenuCategory>('Kopi & Artisan');
+  const [newMenuStation, setNewMenuStation] = useState<MenuStation>('barista');
+  const [newMenuPrice, setNewMenuPrice] = useState('15000');
+
+  const handleCreateMenuFromPos = (e: React.FormEvent) => {
+    e.preventDefault();
+    const priceNum = Number(newMenuPrice);
+    if (!newMenuName.trim() || !Number.isFinite(priceNum) || priceNum <= 0) return;
+    addMenuItem({
+      name: newMenuName.trim(),
+      category: newMenuCategory,
+      station: newMenuStation,
+      price: priceNum,
+    });
+    showToast(`Menu "${newMenuName.trim()}" ditambahkan ke daftar kasir.`, 'success');
+    setNewMenuName('');
+    setNewMenuPrice('15000');
+    setAddMenuModalOpen(false);
+  };
 
   const activeKdsTickets = useMemo(
     () =>
@@ -308,6 +333,8 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
               <p className="text-[11px] text-on-surface-variant truncate">
                 {latestNotice
                   ? `${latestNotice.reporter}: ${latestNotice.note}`
+                  : menuItems.length === 0
+                  ? 'Belum ada menu terdaftar. Tambahkan menu baru untuk mulai berjualan.'
                   : 'Semua menu dapur dan barista siap dipesan.'}
               </p>
             </div>
@@ -410,15 +437,25 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
 
           {/* Search & Category Filter */}
           <div className="bg-surface-lowest rounded-2xl p-4 border border-surface-highest shadow-xs flex flex-col gap-3">
-            <div className="relative">
-              <Search className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari menu kopi susu, indomie nyemek, camilan..."
-                className="w-full bg-surface-low pl-10 pr-4 py-2.5 rounded-xl text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-outline absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari menu yang sudah Anda tambahkan..."
+                  className="w-full bg-surface-low pl-10 pr-4 py-2.5 rounded-xl text-sm text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setAddMenuModalOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah Menu</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
@@ -443,7 +480,24 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
           </div>
 
           {/* Menu Grid */}
-          {filteredMenu.length === 0 ? (
+          {menuItems.length === 0 ? (
+            <div className="bg-surface-lowest rounded-2xl p-10 border border-surface-highest text-center flex flex-col items-center gap-2.5">
+              <p className="font-display font-semibold text-base text-on-surface">
+                Belum ada menu produk
+              </p>
+              <p className="text-xs text-on-surface-variant max-w-md">
+                Daftar menu masih bersih. Klik tombol Tambah Menu di bawah (atau dari halaman Hasil Penjualan) untuk memasukkan menu WARKOP POINT sesuai keinginan Anda.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAddMenuModalOpen(true)}
+                className="mt-1 px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tambah Menu Pertama</span>
+              </button>
+            </div>
+          ) : filteredMenu.length === 0 ? (
             <div className="bg-surface-lowest rounded-2xl p-10 border border-surface-highest text-center flex flex-col items-center gap-2">
               <p className="font-display font-semibold text-base text-on-surface">
                 Menu tidak ditemukan
@@ -992,66 +1046,173 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
                 <h4 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
                   Status Menu ({availableMenus.length} Tersedia · {unavailableMenus.length} Habis)
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {menuItems.map((m) => {
-                    const st = isMenuItemAvailable(m);
-                    return (
-                      <div
-                        key={m.id}
-                        className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
-                          st.available ? 'bg-surface-low' : 'bg-error-container/25'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p
-                            className={`font-semibold truncate ${
-                              st.available ? 'text-on-surface' : 'text-error'
-                            }`}
-                          >
-                            {m.name}
-                          </p>
-                          <p className="text-[11px] text-on-surface-variant">
-                            {m.station === 'barista' ? 'Barista' : 'Dapur'}
-                            {!st.available && st.reason ? ` · ${st.reason}` : ''}
-                          </p>
-                        </div>
-                        <span
-                          className={`font-bold shrink-0 ${
-                            st.available ? 'text-primary' : 'text-error'
+                {menuItems.length === 0 ? (
+                  <p className="text-xs text-on-surface-variant py-3 text-center bg-surface-low rounded-xl">
+                    Belum ada menu produk yang ditambahkan.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {menuItems.map((m) => {
+                      const st = isMenuItemAvailable(m);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`p-3 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                            st.available ? 'bg-surface-low' : 'bg-error-container/25'
                           }`}
                         >
-                          {st.available ? 'Tersedia' : 'Habis'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                          <div className="min-w-0">
+                            <p
+                              className={`font-semibold truncate ${
+                                st.available ? 'text-on-surface' : 'text-error'
+                              }`}
+                            >
+                              {m.name}
+                            </p>
+                            <p className="text-[11px] text-on-surface-variant">
+                              {m.station === 'barista' ? 'Barista' : 'Dapur'}
+                              {!st.available && st.reason ? ` · ${st.reason}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-bold shrink-0 ${
+                              st.available ? 'text-primary' : 'text-error'
+                            }`}
+                          >
+                            {st.available ? 'Tersedia' : 'Habis'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="flex flex-col gap-2">
-                <h4 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
-                  Stok Bahan Baku Dapur &amp; Barista
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {ingredients.map((ing) => (
-                    <div
-                      key={ing.id}
-                      className="p-2.5 rounded-xl bg-surface-low flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-medium text-on-surface truncate">{ing.name}</span>
-                      <span
-                        className={`font-bold shrink-0 ${
-                          ing.available ? 'text-primary' : 'text-error'
-                        }`}
+              {ingredients.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <h4 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
+                    Stok Bahan Baku Dapur &amp; Barista
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {ingredients.map((ing) => (
+                      <div
+                        key={ing.id}
+                        className="p-2.5 rounded-xl bg-surface-low flex items-center justify-between gap-2 text-xs"
                       >
-                        {ing.available ? 'Ada' : 'Habis'}
-                      </span>
-                    </div>
-                  ))}
+                        <span className="font-medium text-on-surface truncate">{ing.name}</span>
+                        <span
+                          className={`font-bold shrink-0 ${
+                            ing.available ? 'text-primary' : 'text-error'
+                          }`}
+                        >
+                          {ing.available ? 'Ada' : 'Habis'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Add Menu Item Modal from Kasir */}
+      {addMenuModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-on-surface/40 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleCreateMenuFromPos}
+            className="bg-surface-lowest rounded-2xl shadow-xl border border-surface-highest w-full max-w-md p-5 flex flex-col gap-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-base text-on-surface">
+                Tambah Menu Baru ke Kasir
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAddMenuModalOpen(false)}
+                className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-3 text-xs">
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-on-surface">Nama Menu</span>
+                <input
+                  type="text"
+                  required
+                  value={newMenuName}
+                  onChange={(e) => setNewMenuName(e.target.value)}
+                  placeholder="Misal: Kopi Susu Warkop"
+                  className="px-3 py-2 rounded-xl bg-surface-low border border-outline-variant/60 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-on-surface">Kategori</span>
+                  <select
+                    value={newMenuCategory}
+                    onChange={(e) => setNewMenuCategory(e.target.value as MenuCategory)}
+                    className="px-3 py-2 rounded-xl bg-surface-low border border-outline-variant/60 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="Kopi & Artisan">Kopi &amp; Artisan</option>
+                    <option value="Indomie & Nasi">Indomie &amp; Nasi</option>
+                    <option value="Camilan & Toast">Camilan &amp; Toast</option>
+                    <option value="Teh & Dingin">Teh &amp; Dingin</option>
+                    <option value="Wedangan">Wedangan</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-semibold text-on-surface">Stasiun KDS</span>
+                  <select
+                    value={newMenuStation}
+                    onChange={(e) => setNewMenuStation(e.target.value as MenuStation)}
+                    className="px-3 py-2 rounded-xl bg-surface-low border border-outline-variant/60 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="barista">Barista (Minuman)</option>
+                    <option value="kitchen">Dapur (Makanan)</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-on-surface">Harga (Rp)</span>
+                <input
+                  type="number"
+                  required
+                  min={500}
+                  step={500}
+                  value={newMenuPrice}
+                  onChange={(e) => setNewMenuPrice(e.target.value)}
+                  className="px-3 py-2 rounded-xl bg-surface-low border border-outline-variant/60 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddMenuModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-surface-low text-on-surface-variant text-xs font-semibold"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold"
+              >
+                Simpan Menu
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

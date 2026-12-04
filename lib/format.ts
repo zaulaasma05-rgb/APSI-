@@ -1,16 +1,33 @@
 export function formatRupiah(amount: number): string {
-  return 'Rp ' + Math.round(amount).toLocaleString('id-ID');
+  const rounded = Math.round(amount);
+  const sign = rounded < 0 ? '-' : '';
+  const digits = Math.abs(rounded)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${sign}Rp ${digits}`;
+}
+
+export function formatDateWIB(timestamp: number): string {
+  const wibDate = new Date(timestamp + 7 * 60 * 60 * 1000);
+  const yyyy = wibDate.getUTCFullYear();
+  const mm = String(wibDate.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wibDate.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
 }
 
 export function formatTimeWIB(timestamp: number): string {
-  const date = new Date(timestamp);
-  return (
-    date.toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }) + ' WIB'
-  );
+  const wibDate = new Date(timestamp + 7 * 60 * 60 * 1000);
+  const hh = String(wibDate.getUTCHours()).padStart(2, '0');
+  const mm = String(wibDate.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm} WIB`;
+}
+
+export function formatClockWIB(timestamp: number): string {
+  const wibDate = new Date(timestamp + 7 * 60 * 60 * 1000);
+  const hh = String(wibDate.getUTCHours()).padStart(2, '0');
+  const mm = String(wibDate.getUTCMinutes()).padStart(2, '0');
+  const ss = String(wibDate.getUTCSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss} WIB`;
 }
 
 export function formatDurationParts(createdAt: number, now: number): {

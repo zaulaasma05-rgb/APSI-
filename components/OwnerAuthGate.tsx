@@ -156,7 +156,7 @@ export default function OwnerAuthGate({ onBackToPortal }: OwnerAuthGateProps) {
             className="w-full py-2.5 rounded-xl text-xs font-semibold text-on-surface-variant hover:bg-surface-low flex items-center justify-center gap-1.5 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Kembali ke Pilihan Portal</span>
+            <span>Kembali ke Tracking Pesanan</span>
           </button>
         )}
       </div>

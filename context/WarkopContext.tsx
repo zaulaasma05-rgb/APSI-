@@ -20,7 +20,7 @@ import {
   INITIAL_INGREDIENTS,
   INITIAL_MENU_ITEMS,
 } from '@/data/initialData';
-import { formatTimeWIB } from '@/lib/format';
+import { formatDateWIB, formatTimeWIB } from '@/lib/format';
 import {
   getAccessToken,
   googleSignIn,
@@ -61,6 +61,7 @@ interface WarkopContextValue {
   buzzerEnabled: boolean;
   setBuzzerEnabled: (val: boolean) => void;
   playKitchenChime: () => void;
+  hydrated: boolean;
   now: number;
   isMenuItemAvailable: (item: MenuItem) => { available: boolean; reason?: string };
   createOrder: (input: CreateOrderInput) => Order;
@@ -79,6 +80,7 @@ interface WarkopContextValue {
     station: MenuStation;
     price: number;
   }) => void;
+  deleteMenuItem: (menuId: string) => void;
   submitFeedback: (
     orderId: string,
     customerName: string,
@@ -143,29 +145,20 @@ interface WarkopContextValue {
   resetOwnerCode: () => Promise<{ ok: boolean; error?: string }>;
 }
 
-const STORAGE_KEY = 'warkop_digital_state_v2';
+const STORAGE_KEY = 'warkop_point_state_v3';
 const SHEET_META_KEY = 'warkop_digital_sheet_meta_v1';
 const CHANNEL_NAME = 'warkop-digital-sync';
 const SSR_BASELINE_NOW = 1795834938000;
 
 const WarkopContext = createContext<WarkopContextValue | null>(null);
 
-function buildDefaultState(referenceNow: number): PersistedState {
+function buildDefaultState(): PersistedState {
   return {
     ingredients: INITIAL_INGREDIENTS,
     menuItems: INITIAL_MENU_ITEMS,
     orders: [],
     feedbacks: [],
-    kitchenNotices: [
-      {
-        id: 'kn-seed-1',
-        itemName: 'Es Teh Manis Jumbo',
-        status: 'habis',
-        note: 'Stok teh jumbo habis sementara, siap disajikan lagi setelah restock.',
-        createdAt: referenceNow - 18 * 60 * 1000,
-        reporter: 'Barista',
-      },
-    ],
+    kitchenNotices: [],
     customQrisImage: null,
     nextOrderSeq: 1,
     nextTrxSeq: 1001,
@@ -173,7 +166,7 @@ function buildDefaultState(referenceNow: number): PersistedState {
 }
 
 export function WarkopProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(() => buildDefaultState(SSR_BASELINE_NOW));
+  const [state, setState] = useState<PersistedState>(() => buildDefaultState());
   const [hydrated, setHydrated] = useState(false);
   const [buzzerEnabled, setBuzzerEnabled] = useState(true);
   const [now, setNow] = useState<number>(SSR_BASELINE_NOW);
@@ -363,12 +356,12 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
                 typeof parsed.customQrisImage === 'string' ? parsed.customQrisImage : null,
             });
           } else {
-            const fresh = buildDefaultState(Date.now());
+            const fresh = buildDefaultState();
             setState(fresh);
             localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
           }
         } else {
-          const fresh = buildDefaultState(Date.now());
+          const fresh = buildDefaultState();
           setState(fresh);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
         }
@@ -381,7 +374,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch {
-        setState(buildDefaultState(Date.now()));
+        setState(buildDefaultState());
       }
       setHydrated(true);
     }, 0);
@@ -525,7 +518,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
             status: nextStatus,
             startedAt: nextStatus === 'preparing' ? order.startedAt || ts : order.startedAt,
             readyAt: nextStatus === 'ready' ? order.readyAt || ts : order.readyAt,
-            completedAt: nextStatus === 'completed' ? ts : order.completedAt,
+            completedAt: nextStatus === 'completed' ? ts : undefined,
             items:
               nextStatus === 'completed'
                 ? order.items.map((it) => ({ ...it, done: true }))
@@ -650,6 +643,16 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     [updateState]
   );
 
+  const deleteMenuItem = useCallback(
+    (menuId: string) => {
+      updateState((prev) => ({
+        ...prev,
+        menuItems: prev.menuItems.filter((m) => m.id !== menuId),
+      }));
+    },
+    [updateState]
+  );
+
   const submitFeedback = useCallback(
     (orderId: string, customerName: string, rating: number, comment: string) => {
       const fb: CustomerFeedback = {
@@ -669,7 +672,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetAppData = useCallback(() => {
-    const fresh = buildDefaultState(Date.now());
+    const fresh = buildDefaultState();
     setState(fresh);
     persistAndBroadcast(fresh);
     showToast('Data pesanan & stok berhasil dikembalikan ke awal.', 'info');
@@ -826,6 +829,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     return [
       o.trxId,
       o.id,
+      formatDateWIB(o.createdAt),
       formatTimeWIB(o.createdAt),
       `${o.customerName} (${modeLabel})`,
       o.items.map((it) => `${it.quantity}x ${it.name}`).join(', '),
@@ -1146,6 +1150,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         buzzerEnabled,
         setBuzzerEnabled,
         playKitchenChime,
+        hydrated,
         now,
         isMenuItemAvailable,
         createOrder,
@@ -1155,6 +1160,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         toggleMenuAvailability,
         toggleIngredientAvailability,
         addMenuItem,
+        deleteMenuItem,
         submitFeedback,
         resetAppData,
         toastMessage,
