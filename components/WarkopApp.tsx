@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2, Info, AlertTriangle } from 'lucide-react';
 import { Order, TabKey } from '@/types/warkop';
@@ -25,6 +25,18 @@ function WarkopShell() {
   } = useWarkop();
   const [activeTab, setActiveTab] = useState<TabKey>('tracking');
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedTab = sessionStorage.getItem('warkop_redirect_tab');
+      if (savedTab === 'rekap') {
+        sessionStorage.removeItem('warkop_redirect_tab');
+        setActiveTab('rekap');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const isAuthorizedForCurrentTab =
     activeTab === 'tracking' ||

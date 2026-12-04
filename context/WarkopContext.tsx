@@ -354,6 +354,15 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      try {
+        const redirectToken = sessionStorage.getItem('warkop_redirect_owner_token');
+        if (redirectToken) {
+          sessionStorage.removeItem('warkop_redirect_owner_token');
+          ownerTokenRef.current = redirectToken;
+        }
+      } catch {
+        // Ignore storage errors
+      }
       void refreshKasirAuthStatus();
       void refreshBaristaAuthStatus();
       void refreshOwnerAuthStatus();
@@ -777,8 +786,22 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     setIsGoogleLoggingIn(true);
     try {
+      try {
+        sessionStorage.setItem('warkop_redirect_tab', 'rekap');
+        if (ownerTokenRef.current) {
+          sessionStorage.setItem('warkop_redirect_owner_token', ownerTokenRef.current);
+        }
+      } catch {
+        // Ignore storage errors
+      }
       const res = await googleSignIn();
       if (res) {
+        try {
+          sessionStorage.removeItem('warkop_redirect_tab');
+          sessionStorage.removeItem('warkop_redirect_owner_token');
+        } catch {
+          // Ignore storage errors
+        }
         setGoogleUser({
           uid: res.user.uid,
           displayName: res.user.displayName || userFallbackName(res.user.email),
@@ -791,6 +814,12 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
       }
       return false;
     } catch (err) {
+      try {
+        sessionStorage.removeItem('warkop_redirect_tab');
+        sessionStorage.removeItem('warkop_redirect_owner_token');
+      } catch {
+        // Ignore storage errors
+      }
       const msg = err instanceof Error ? err.message : 'Login Google dibatalkan atau gagal.';
       showToast(msg, 'warning');
       return false;
