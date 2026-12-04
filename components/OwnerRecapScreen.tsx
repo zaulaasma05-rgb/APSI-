@@ -21,6 +21,7 @@ import {
   LogOut,
   CheckCircle2,
   Trash2,
+  Download,
 } from 'lucide-react';
 import { MenuCategory, MenuStation, Order, PeriodFilter } from '@/types/warkop';
 import { useWarkop } from '@/context/WarkopContext';
@@ -301,6 +302,89 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
 
   const maxTopQty = topMenus[0]?.qty || 1;
 
+  const handleDownloadCsv = () => {
+    if (filteredTransactions.length === 0) {
+      showToast('Belum ada transaksi pada periode ini untuk diunduh.', 'warning');
+      return;
+    }
+
+    const csvCell = (val: string | number) => {
+      const str = String(val ?? '');
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
+
+    const dailyMap = new Map<
+      string,
+      { count: number; subtotal: number; tax: number; total: number }
+    >();
+    filteredTransactions.forEach((o) => {
+      const dateKey = formatDateWIB(o.createdAt);
+      const prev = dailyMap.get(dateKey) || { count: 0, subtotal: 0, tax: 0, total: 0 };
+      dailyMap.set(dateKey, {
+        count: prev.count + 1,
+        subtotal: prev.subtotal + o.subtotal,
+        tax: prev.tax + o.tax,
+        total: prev.total + o.total,
+      });
+    });
+
+    const lines: string[] = [
+      ['REKAP HARIAN', 'Jumlah Transaksi', 'Subtotal', 'PB1 (10%)', 'Total Omzet']
+        .map(csvCell)
+        .join(','),
+      ...Array.from(dailyMap.entries()).map(([date, s]) =>
+        [date, s.count, s.subtotal, s.tax, s.total].map(csvCell).join(',')
+      ),
+      '',
+      [
+        'ID Transaksi',
+        'No Antrean',
+        'Tanggal Transaksi',
+        'Waktu (WIB)',
+        'Nama Customer & Layanan',
+        'Daftar Item',
+        'Subtotal',
+        'PB1 (10%)',
+        'Total',
+        'Metode Bayar',
+        'Kasir',
+      ]
+        .map(csvCell)
+        .join(','),
+      ...filteredTransactions.map((o) => {
+        const modeLabel =
+          o.diningMode === 'dine-in' ? 'Dine-In' : o.diningMode === 'takeaway' ? 'Bungkus' : 'Ojol';
+        return [
+          o.trxId,
+          o.id,
+          formatDateWIB(o.createdAt),
+          formatTimeWIB(o.createdAt),
+          `${o.customerName} (${modeLabel})`,
+          o.items.map((it) => `${it.quantity}x ${it.name}`).join(', '),
+          o.subtotal,
+          o.tax,
+          o.total,
+          o.paymentMethod === 'cash' ? 'Tunai' : 'QRIS',
+          o.cashierName,
+        ]
+          .map(csvCell)
+          .join(',');
+      }),
+    ];
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `rekap-warkop-point-${period}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`${filteredTransactions.length} transaksi berhasil diunduh (CSV).`, 'success');
+  };
+
   return (
     <div className="p-4 lg:p-6 flex flex-col gap-5 max-w-[1600px] mx-auto w-full">
       {/* Period Selector & Export Header */}
@@ -334,6 +418,15 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={handleDownloadCsv}
+            className="px-3.5 py-2 rounded-xl bg-surface-low hover:bg-surface-container text-on-surface text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+            title="Unduh rekap harian & detail transaksi (.csv) untuk Excel / Google Sheets"
+          >
+            <Download className="w-3.5 h-3.5 text-primary" />
+            <span>Download CSV</span>
+          </button>
           <button
             type="button"
             onClick={() => setSheetModalOpen(true)}
