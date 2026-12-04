@@ -27,6 +27,26 @@ import {
   initAuth,
   logoutGoogle,
 } from '@/lib/firebaseAuth';
+import {
+  collection,
+  deleteDoc,
+  deleteField,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnection,
+} from '@/lib/firebaseDb';
 
 interface PersistedState {
   ingredients: IngredientStock[];
@@ -64,7 +84,7 @@ interface WarkopContextValue {
   hydrated: boolean;
   now: number;
   isMenuItemAvailable: (item: MenuItem) => { available: boolean; reason?: string };
-  createOrder: (input: CreateOrderInput) => Order;
+  createOrder: (input: CreateOrderInput) => Promise<Order>;
   markOrderSheetSynced: (orderId: string) => void;
   updateOrderStatus: (orderId: string, nextStatus: OrderStatus) => void;
   toggleOrderItemDone: (orderId: string, itemIdx: number) => void;
@@ -79,7 +99,7 @@ interface WarkopContextValue {
     category: MenuCategory;
     station: MenuStation;
     price: number;
-  }) => void;
+  }) => Promise<void>;
   deleteMenuItem: (menuId: string) => void;
   submitFeedback: (
     orderId: string,
@@ -145,9 +165,7 @@ interface WarkopContextValue {
   resetOwnerCode: () => Promise<{ ok: boolean; error?: string }>;
 }
 
-const STORAGE_KEY = 'warkop_point_state_v3';
 const SHEET_META_KEY = 'warkop_digital_sheet_meta_v1';
-const CHANNEL_NAME = 'warkop-digital-sync';
 const SSR_BASELINE_NOW = 1795834938000;
 
 const WarkopContext = createContext<WarkopContextValue | null>(null);
@@ -168,6 +186,7 @@ function buildDefaultState(): PersistedState {
 export function WarkopProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState>(() => buildDefaultState());
   const [hydrated, setHydrated] = useState(false);
+  const [syncError, setSyncError] = useState<Error | null>(null);
   const [buzzerEnabled, setBuzzerEnabled] = useState(true);
   const [now, setNow] = useState<number>(SSR_BASELINE_NOW);
   const [toastMessage, setToastMessage] = useState<{
@@ -201,8 +220,12 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   >('loading');
   const ownerTokenRef = useRef<string | null>(null);
 
-  const channelRef = useRef<BroadcastChannel | null>(null);
+  const stateRef = useRef<PersistedState>(state);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const showToast = useCallback(
     (text: string, type: 'success' | 'info' | 'warning' = 'success') => {
@@ -338,34 +361,12 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [refreshKasirAuthStatus, refreshBaristaAuthStatus, refreshOwnerAuthStatus]);
 
-  // Load persisted Warkop state & Sheet metadata (never tokens!)
+  // Real-time Firestore database listeners (shared across all devices & roles)
   useEffect(() => {
+    void testFirestoreConnection();
+
     const initTimer = setTimeout(() => {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as PersistedState;
-          if (parsed && Array.isArray(parsed.menuItems) && Array.isArray(parsed.orders)) {
-            setState({
-              ...parsed,
-              kitchenNotices: Array.isArray(parsed.kitchenNotices)
-                ? parsed.kitchenNotices
-                : [],
-              feedbacks: Array.isArray(parsed.feedbacks) ? parsed.feedbacks : [],
-              customQrisImage:
-                typeof parsed.customQrisImage === 'string' ? parsed.customQrisImage : null,
-            });
-          } else {
-            const fresh = buildDefaultState();
-            setState(fresh);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-          }
-        } else {
-          const fresh = buildDefaultState();
-          setState(fresh);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-        }
-
         const rawSheet = localStorage.getItem(SHEET_META_KEY);
         if (rawSheet) {
           const parsedSheet = JSON.parse(rawSheet) as SheetConnection;
@@ -374,59 +375,103 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch {
-        setState(buildDefaultState());
+        // Ignore storage read error
       }
       setHydrated(true);
     }, 0);
 
-    let ch: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== 'undefined') {
-      ch = new BroadcastChannel(CHANNEL_NAME);
-      channelRef.current = ch;
-      ch.onmessage = (event) => {
-        if (event.data && event.data.type === 'SYNC_STATE' && event.data.payload) {
-          setState(event.data.payload as PersistedState);
-        }
-      };
-    }
+    const captureSnapshotError = (error: unknown, op: OperationType, path: string) => {
+      try {
+        handleFirestoreError(error, op, path);
+      } catch (err) {
+        setSyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+
+    const unsubMenus = onSnapshot(
+      query(collection(db, 'menus'), orderBy('createdAt', 'desc'), limit(300)),
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as MenuItem);
+        setState((prev) => ({ ...prev, menuItems: items }));
+      },
+      (err) => captureSnapshotError(err, OperationType.LIST, 'menus')
+    );
+
+    const unsubIngredients = onSnapshot(
+      query(collection(db, 'ingredients'), limit(150)),
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as IngredientStock);
+        setState((prev) => ({ ...prev, ingredients: items }));
+      },
+      (err) => captureSnapshotError(err, OperationType.LIST, 'ingredients')
+    );
+
+    const unsubOrders = onSnapshot(
+      query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(400)),
+      (snap) => {
+        const items = snap.docs.map((d) => ({
+          ...(d.data() as Order),
+          docId: d.id,
+        }));
+        setState((prev) => ({ ...prev, orders: items }));
+      },
+      (err) => captureSnapshotError(err, OperationType.LIST, 'orders')
+    );
+
+    const unsubFeedbacks = onSnapshot(
+      query(collection(db, 'feedbacks'), orderBy('createdAt', 'desc'), limit(200)),
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as CustomerFeedback);
+        setState((prev) => ({ ...prev, feedbacks: items }));
+      },
+      (err) => captureSnapshotError(err, OperationType.LIST, 'feedbacks')
+    );
+
+    const unsubNotices = onSnapshot(
+      query(collection(db, 'kitchenNotices'), orderBy('createdAt', 'desc'), limit(50)),
+      (snap) => {
+        const items = snap.docs.map((d) => d.data() as KitchenReportNotice);
+        setState((prev) => ({ ...prev, kitchenNotices: items }));
+      },
+      (err) => captureSnapshotError(err, OperationType.LIST, 'kitchenNotices')
+    );
+
+    const unsubQris = onSnapshot(
+      doc(db, 'settings', 'qris'),
+      (snap) => {
+        const qrisData = snap.exists() ? (snap.data().customQrisImage as string | null) : null;
+        setState((prev) => ({
+          ...prev,
+          customQrisImage: typeof qrisData === 'string' ? qrisData : null,
+        }));
+      },
+      (err) => captureSnapshotError(err, OperationType.GET, 'settings/qris')
+    );
 
     return () => {
       clearTimeout(initTimer);
-      ch?.close();
+      unsubMenus();
+      unsubIngredients();
+      unsubOrders();
+      unsubFeedbacks();
+      unsubNotices();
+      unsubQris();
     };
   }, []);
 
-  const persistAndBroadcast = useCallback((next: PersistedState) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      channelRef.current?.postMessage({ type: 'SYNC_STATE', payload: next });
-    } catch {
-      // Ignore storage errors
-    }
+  if (syncError) {
+    throw syncError;
+  }
+
+  const setCustomQrisImage = useCallback((dataUrl: string | null) => {
+    void (async () => {
+      try {
+        await setDoc(doc(db, 'settings', 'qris'), { customQrisImage: dataUrl });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'settings/qris');
+      }
+    })();
   }, []);
-
-  const updateState = useCallback(
-    (updater: (prev: PersistedState) => PersistedState) => {
-      setState((prev) => {
-        const next = updater(prev);
-        if (hydrated) {
-          persistAndBroadcast(next);
-        }
-        return next;
-      });
-    },
-    [hydrated, persistAndBroadcast]
-  );
-
-  const setCustomQrisImage = useCallback(
-    (dataUrl: string | null) => {
-      updateState((prev) => ({
-        ...prev,
-        customQrisImage: dataUrl,
-      }));
-    },
-    [updateState]
-  );
 
   const isMenuItemAvailable = useCallback(
     (item: MenuItem): { available: boolean; reason?: string } => {
@@ -445,179 +490,201 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createOrder = useCallback(
-    (input: CreateOrderInput): Order => {
+    async (input: CreateOrderInput): Promise<Order> => {
       const subtotal = input.cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
       const tax = input.applyTax ? Math.round(subtotal * 0.1) : 0;
       const total = subtotal + tax;
       const cashReceived = input.paymentMethod === 'cash' ? input.cashReceived : total;
       const cashChange = input.paymentMethod === 'cash' ? Math.max(0, cashReceived - total) : 0;
-
-      const orderNum = String(state.nextOrderSeq).padStart(3, '0');
-      const trxNum = String(state.nextTrxSeq);
-      const newOrder: Order = {
-        id: `#${orderNum}`,
-        trxId: `#TRX-${trxNum}`,
-        customerName: input.customerName.trim(),
-        orderNote: input.orderNote.trim(),
-        diningMode: input.diningMode,
-        items: input.cart.map((c) => ({
-          menuItemId: c.menuItemId,
-          name: c.name,
-          price: c.price,
-          quantity: c.quantity,
-          note: c.note,
-          station: c.station,
-          done: false,
-        })),
-        subtotal,
-        tax,
-        total,
-        paymentMethod: input.paymentMethod,
-        cashReceived,
-        cashChange,
-        status: 'pending',
-        createdAt: Date.now(),
-        cashierName: input.cashierName || cashierName.trim() || 'Staf Kasir',
-        sheetSynced: false,
-      };
-
-      updateState((prev) => ({
-        ...prev,
-        orders: [newOrder, ...prev.orders],
-        nextOrderSeq: prev.nextOrderSeq + 1,
-        nextTrxSeq: prev.nextTrxSeq + 1,
-      }));
-
-      playKitchenChime();
-      return newOrder;
-    },
-    [state.nextOrderSeq, state.nextTrxSeq, cashierName, updateState, playKitchenChime]
-  );
-
-  const markOrderSheetSynced = useCallback(
-    (orderId: string) => {
-      updateState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, sheetSynced: true } : o
-        ),
-      }));
-    },
-    [updateState]
-  );
-
-  const updateOrderStatus = useCallback(
-    (orderId: string, nextStatus: OrderStatus) => {
       const ts = Date.now();
-      updateState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) => {
-          if (order.id !== orderId) return order;
-          return {
-            ...order,
-            status: nextStatus,
-            startedAt: nextStatus === 'preparing' ? order.startedAt || ts : order.startedAt,
-            readyAt: nextStatus === 'ready' ? order.readyAt || ts : order.readyAt,
-            completedAt: nextStatus === 'completed' ? ts : undefined,
-            items:
-              nextStatus === 'completed'
-                ? order.items.map((it) => ({ ...it, done: true }))
-                : order.items,
+      const countersRef = doc(db, 'settings', 'counters');
+
+      try {
+        const createdOrder = await runTransaction(db, async (tx) => {
+          const countersSnap = await tx.get(countersRef);
+          const seq = countersSnap.exists()
+            ? Number(countersSnap.data().nextOrderSeq || 1)
+            : 1;
+          const trx = countersSnap.exists()
+            ? Number(countersSnap.data().nextTrxSeq || 1001)
+            : 1001;
+
+          const orderNum = String(seq).padStart(3, '0');
+          const orderDocId = `ord-${ts}-${seq}`;
+
+          const orderPayload: Order = {
+            docId: orderDocId,
+            id: `#${orderNum}`,
+            trxId: `#TRX-${trx}`,
+            customerName: input.customerName.trim(),
+            orderNote: input.orderNote.trim(),
+            diningMode: input.diningMode,
+            items: input.cart.map((c) => ({
+              menuItemId: c.menuItemId,
+              name: c.name,
+              price: c.price,
+              quantity: c.quantity,
+              note: c.note || '',
+              station: c.station,
+              done: false,
+            })),
+            subtotal,
+            tax,
+            total,
+            paymentMethod: input.paymentMethod,
+            cashReceived,
+            cashChange,
+            status: 'pending',
+            createdAt: ts,
+            cashierName: input.cashierName || cashierName.trim() || 'Staf Kasir',
+            sheetSynced: false,
           };
-        }),
-      }));
+
+          tx.set(countersRef, { nextOrderSeq: seq + 1, nextTrxSeq: trx + 1 });
+          tx.set(doc(db, 'orders', orderDocId), orderPayload);
+          return orderPayload;
+        });
+
+        playKitchenChime();
+        return createdOrder;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'orders');
+      }
     },
-    [updateState]
+    [cashierName, playKitchenChime]
   );
 
-  const toggleOrderItemDone = useCallback(
-    (orderId: string, itemIdx: number) => {
-      updateState((prev) => ({
-        ...prev,
-        orders: prev.orders.map((order) => {
-          if (order.id !== orderId) return order;
-          const nextItems = order.items.map((it, idx) =>
-            idx === itemIdx ? { ...it, done: !it.done } : it
-          );
-          return { ...order, items: nextItems };
-        }),
-      }));
-    },
-    [updateState]
-  );
+  const markOrderSheetSynced = useCallback((orderId: string) => {
+    const target = stateRef.current.orders.find((o) => o.id === orderId);
+    const targetDocId = target?.docId;
+    if (!targetDocId) return;
+    void (async () => {
+      try {
+        await updateDoc(doc(db, 'orders', targetDocId), { sheetSynced: true });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${targetDocId}`);
+      }
+    })();
+  }, []);
+
+  const updateOrderStatus = useCallback((orderId: string, nextStatus: OrderStatus) => {
+    const target = stateRef.current.orders.find((o) => o.id === orderId);
+    const targetDocId = target?.docId;
+    if (!target || !targetDocId) return;
+
+    const ts = Date.now();
+    const patch: Record<string, unknown> = { status: nextStatus };
+
+    if (nextStatus === 'preparing' && !target.startedAt) {
+      patch.startedAt = ts;
+    }
+    if (nextStatus === 'ready' && !target.readyAt) {
+      patch.readyAt = ts;
+    }
+    if (nextStatus === 'completed') {
+      patch.completedAt = ts;
+      patch.items = target.items.map((it) => ({ ...it, done: true }));
+    } else if (target.completedAt !== undefined) {
+      patch.completedAt = deleteField();
+    }
+
+    void (async () => {
+      try {
+        await updateDoc(doc(db, 'orders', targetDocId), patch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${targetDocId}`);
+      }
+    })();
+  }, []);
+
+  const toggleOrderItemDone = useCallback((orderId: string, itemIdx: number) => {
+    const target = stateRef.current.orders.find((o) => o.id === orderId);
+    const targetDocId = target?.docId;
+    if (!target || !targetDocId) return;
+
+    const nextItems = target.items.map((it, idx) =>
+      idx === itemIdx ? { ...it, done: !it.done } : it
+    );
+
+    void (async () => {
+      try {
+        await updateDoc(doc(db, 'orders', targetDocId), { items: nextItems });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${targetDocId}`);
+      }
+    })();
+  }, []);
 
   const toggleMenuAvailability = useCallback(
     (menuId: string, reporter = 'Owner', customNote?: string) => {
-      updateState((prev) => {
-        const target = prev.menuItems.find((m) => m.id === menuId);
-        const nextAvail = target ? !target.available : true;
-        const nextNotices = target
-          ? [
-              {
-                id: `kn-${Date.now()}`,
-                itemName: target.name,
-                status: (nextAvail ? 'tersedia' : 'habis') as 'tersedia' | 'habis',
-                note:
-                  customNote?.trim() ||
-                  (nextAvail
-                    ? `${target.name} kembali tersedia untuk dipesan.`
-                    : `${target.name} dilaporkan habis oleh ${reporter}.`),
-                createdAt: Date.now(),
-                reporter,
-              },
-              ...prev.kitchenNotices,
-            ].slice(0, 15)
-          : prev.kitchenNotices;
+      const target = stateRef.current.menuItems.find((m) => m.id === menuId);
+      if (!target) return;
+      const nextAvail = !target.available;
+      const ts = Date.now();
+      const noticeId = `kn-${ts}-${Math.floor(Math.random() * 1000)}`;
+      const notice: KitchenReportNotice = {
+        id: noticeId,
+        itemName: target.name,
+        status: nextAvail ? 'tersedia' : 'habis',
+        note:
+          customNote?.trim() ||
+          (nextAvail
+            ? `${target.name} kembali tersedia untuk dipesan.`
+            : `${target.name} dilaporkan habis oleh ${reporter}.`),
+        createdAt: ts,
+        reporter,
+      };
 
-        return {
-          ...prev,
-          menuItems: prev.menuItems.map((m) =>
-            m.id === menuId ? { ...m, available: !m.available } : m
-          ),
-          kitchenNotices: nextNotices,
-        };
-      });
+      void (async () => {
+        try {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'menus', menuId), { available: nextAvail });
+          batch.set(doc(db, 'kitchenNotices', noticeId), notice);
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `menus/${menuId}`);
+        }
+      })();
     },
-    [updateState]
+    []
   );
 
   const toggleIngredientAvailability = useCallback(
     (ingredientId: string, reporter = 'Owner', customNote?: string) => {
-      updateState((prev) => {
-        const target = prev.ingredients.find((i) => i.id === ingredientId);
-        const nextAvail = target ? !target.available : true;
-        const nextNotices = target
-          ? [
-              {
-                id: `kn-${Date.now()}`,
-                itemName: target.name,
-                status: (nextAvail ? 'tersedia' : 'habis') as 'tersedia' | 'habis',
-                note:
-                  customNote?.trim() ||
-                  (nextAvail
-                    ? `Stok bahan ${target.name} tersedia kembali.`
-                    : `Bahan ${target.name} habis (${reporter}).`),
-                createdAt: Date.now(),
-                reporter,
-              },
-              ...prev.kitchenNotices,
-            ].slice(0, 15)
-          : prev.kitchenNotices;
+      const target = stateRef.current.ingredients.find((i) => i.id === ingredientId);
+      if (!target) return;
+      const nextAvail = !target.available;
+      const ts = Date.now();
+      const noticeId = `kn-${ts}-${Math.floor(Math.random() * 1000)}`;
+      const notice: KitchenReportNotice = {
+        id: noticeId,
+        itemName: target.name,
+        status: nextAvail ? 'tersedia' : 'habis',
+        note:
+          customNote?.trim() ||
+          (nextAvail
+            ? `Stok bahan ${target.name} tersedia kembali.`
+            : `Bahan ${target.name} habis (${reporter}).`),
+        createdAt: ts,
+        reporter,
+      };
 
-        return {
-          ...prev,
-          ingredients: prev.ingredients.map((ing) =>
-            ing.id === ingredientId ? { ...ing, available: !ing.available } : ing
-          ),
-          kitchenNotices: nextNotices,
-        };
-      });
+      void (async () => {
+        try {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'ingredients', ingredientId), { available: nextAvail });
+          batch.set(doc(db, 'kitchenNotices', noticeId), notice);
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `ingredients/${ingredientId}`);
+        }
+      })();
     },
-    [updateState]
+    []
   );
 
   const addMenuItem = useCallback(
-    (item: { name: string; category: MenuCategory; station: MenuStation; price: number }) => {
+    async (item: { name: string; category: MenuCategory; station: MenuStation; price: number }) => {
       const toneMap: Record<MenuCategory, MenuItem['imageTone']> = {
         'Kopi & Artisan': 'coffee',
         'Indomie & Nasi': 'noodle',
@@ -625,8 +692,10 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         'Teh & Dingin': 'tea',
         Wedangan: 'ginger',
       };
+      const ts = Date.now();
+      const menuId = `menu-${ts}-${Math.floor(Math.random() * 1000)}`;
       const newMenu: MenuItem = {
-        id: `menu-${Date.now()}`,
+        id: menuId,
         name: item.name.trim(),
         category: item.category,
         station: item.station,
@@ -634,49 +703,75 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         available: true,
         ingredientIds: [],
         imageTone: toneMap[item.category],
+        createdAt: ts,
       };
-      updateState((prev) => ({
-        ...prev,
-        menuItems: [newMenu, ...prev.menuItems],
-      }));
+
+      try {
+        await setDoc(doc(db, 'menus', menuId), newMenu);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `menus/${menuId}`);
+      }
     },
-    [updateState]
+    []
   );
 
-  const deleteMenuItem = useCallback(
-    (menuId: string) => {
-      updateState((prev) => ({
-        ...prev,
-        menuItems: prev.menuItems.filter((m) => m.id !== menuId),
-      }));
-    },
-    [updateState]
-  );
+  const deleteMenuItem = useCallback((menuId: string) => {
+    void (async () => {
+      try {
+        await deleteDoc(doc(db, 'menus', menuId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `menus/${menuId}`);
+      }
+    })();
+  }, []);
 
   const submitFeedback = useCallback(
     (orderId: string, customerName: string, rating: number, comment: string) => {
+      const ts = Date.now();
+      const fbId = `fb-${ts}-${Math.floor(Math.random() * 1000)}`;
       const fb: CustomerFeedback = {
-        id: `fb-${Date.now()}`,
+        id: fbId,
         orderId,
         customerName,
         rating,
         comment,
-        createdAt: Date.now(),
+        createdAt: ts,
       };
-      updateState((prev) => ({
-        ...prev,
-        feedbacks: [fb, ...prev.feedbacks],
-      }));
+      void (async () => {
+        try {
+          await setDoc(doc(db, 'feedbacks', fbId), fb);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `feedbacks/${fbId}`);
+        }
+      })();
     },
-    [updateState]
+    []
   );
 
   const resetAppData = useCallback(() => {
-    const fresh = buildDefaultState();
-    setState(fresh);
-    persistAndBroadcast(fresh);
-    showToast('Data pesanan & stok berhasil dikembalikan ke awal.', 'info');
-  }, [persistAndBroadcast, showToast]);
+    void (async () => {
+      try {
+        const batch = writeBatch(db);
+        stateRef.current.orders.forEach((o) => {
+          if (o.docId) batch.delete(doc(db, 'orders', o.docId));
+        });
+        stateRef.current.feedbacks.forEach((f) => {
+          batch.delete(doc(db, 'feedbacks', f.id));
+        });
+        stateRef.current.kitchenNotices.forEach((n) => {
+          batch.delete(doc(db, 'kitchenNotices', n.id));
+        });
+        batch.set(doc(db, 'settings', 'counters'), {
+          nextOrderSeq: 1,
+          nextTrxSeq: 1001,
+        });
+        await batch.commit();
+        showToast('Data pesanan & antrean berhasil dikembalikan ke awal.', 'info');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'reset');
+      }
+    })();
+  }, [showToast]);
 
   // Google Auth methods (used for Google Sheets integration)
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
@@ -911,12 +1006,13 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok) {
           return { ok: false, error: data.error || 'Gagal mengirim transaksi ke Sheet.' };
         }
-        updateState((prev) => ({
-          ...prev,
-          orders: prev.orders.map((o) =>
-            exportedIds.has(o.id) ? { ...o, sheetSynced: true } : o
-          ),
-        }));
+        const batch = writeBatch(db);
+        ordersToExport.forEach((o) => {
+          if (o.docId) {
+            batch.update(doc(db, 'orders', o.docId), { sheetSynced: true });
+          }
+        });
+        await batch.commit();
         return { ok: true, count: ordersToExport.length };
       } catch {
         return { ok: false, error: 'Gagal menghubungi server Google Sheets.' };
@@ -924,7 +1020,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         setIsSheetBusy(false);
       }
     },
-    [sheetConnection, updateState]
+    [sheetConnection]
   );
 
   const syncAllTodayToSheet = useCallback(async (): Promise<{

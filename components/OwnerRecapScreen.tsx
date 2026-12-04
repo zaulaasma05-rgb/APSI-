@@ -82,6 +82,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
   const [newMenuCategory, setNewMenuCategory] = useState<MenuCategory>('Kopi & Artisan');
   const [newMenuStation, setNewMenuStation] = useState<MenuStation>('barista');
   const [newMenuPrice, setNewMenuPrice] = useState('15000');
+  const [isAddingMenu, setIsAddingMenu] = useState(false);
 
   // Strictly filter real Kasir orders by selected period
   const periodOrders = useMemo(() => {
@@ -269,23 +270,32 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     setPendingSheetAction(null);
   };
 
-  const handleCreateMenu = (e: React.FormEvent) => {
+  const handleCreateMenu = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAddingMenu) return;
     const priceNum = Number(newMenuPrice);
     if (!newMenuName.trim() || !priceNum || priceNum <= 0) {
       showToast('Lengkapi nama menu dan harga yang valid.', 'warning');
       return;
     }
-    addMenuItem({
-      name: newMenuName,
-      category: newMenuCategory,
-      station: newMenuStation,
-      price: priceNum,
-    });
-    setNewMenuName('');
-    setNewMenuPrice('15000');
-    setAddModalOpen(false);
-    showToast(`Menu "${newMenuName}" ditambahkan ke daftar kasir.`, 'success');
+    const createdName = newMenuName.trim();
+    setIsAddingMenu(true);
+    try {
+      await addMenuItem({
+        name: createdName,
+        category: newMenuCategory,
+        station: newMenuStation,
+        price: priceNum,
+      });
+      setNewMenuName('');
+      setNewMenuPrice('15000');
+      setAddModalOpen(false);
+      showToast(`Menu "${createdName}" ditambahkan ke daftar kasir.`, 'success');
+    } catch {
+      showToast('Gagal menyimpan menu ke database. Periksa koneksi internet.', 'warning');
+    } finally {
+      setIsAddingMenu(false);
+    }
   };
 
   const maxTopQty = topMenus[0]?.qty || 1;
@@ -1023,9 +1033,10 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold"
+                disabled={isAddingMenu}
+                className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold disabled:opacity-60"
               >
-                Simpan Menu
+                {isAddingMenu ? 'Menyimpan...' : 'Simpan Menu'}
               </button>
             </div>
           </form>

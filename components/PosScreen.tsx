@@ -82,6 +82,7 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
 
   // Kitchen availability modal
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   const activeKdsTickets = useMemo(
     () =>
@@ -201,7 +202,7 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
     );
   };
 
-  const handleSubmitOrder = () => {
+  const handleSubmitOrder = async () => {
     if (cart.length === 0) {
       showToast('Keranjang masih kosong. Pilih menu terlebih dahulu.', 'warning');
       return;
@@ -229,30 +230,38 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
       return;
     }
 
-    const created = createOrder({
-      customerName: customerName.trim(),
-      orderNote: orderNote.trim(),
-      diningMode,
-      cart,
-      paymentMethod,
-      cashReceived: paymentMethod === 'cash' ? parsedCash : total,
-      applyTax,
-      cashierName: cashierName.trim() || 'Staf Kasir',
-    });
+    if (isSubmittingOrder) return;
+    setIsSubmittingOrder(true);
+    try {
+      const created = await createOrder({
+        customerName: customerName.trim(),
+        orderNote: orderNote.trim(),
+        diningMode,
+        cart,
+        paymentMethod,
+        cashReceived: paymentMethod === 'cash' ? parsedCash : total,
+        applyTax,
+        cashierName: cashierName.trim() || 'Staf Kasir',
+      });
 
-    setCart([]);
-    setCustomerName('');
-    setOrderNote('');
-    setCustomerError('');
-    setQrisConfirmed(false);
-    setCashInput('');
+      setCart([]);
+      setCustomerName('');
+      setOrderNote('');
+      setCustomerError('');
+      setQrisConfirmed(false);
+      setCashInput('');
 
-    showToast(
-      `Pesanan ${created.id} atas nama ${created.customerName} terkirim ke Barista!`,
-      'success'
-    );
+      showToast(
+        `Pesanan ${created.id} atas nama ${created.customerName} terkirim ke Barista!`,
+        'success'
+      );
 
-    onOrderCreated(created);
+      onOrderCreated(created);
+    } catch {
+      showToast('Gagal menyimpan pesanan ke database. Coba lagi.', 'warning');
+    } finally {
+      setIsSubmittingOrder(false);
+    }
   };
 
   return (
@@ -929,12 +938,14 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
 
             <button
               type="button"
-              onClick={handleSubmitOrder}
-              disabled={cart.length === 0}
+              onClick={() => void handleSubmitOrder()}
+              disabled={cart.length === 0 || isSubmittingOrder}
               className="w-full py-3.5 px-4 rounded-xl bg-primary hover:bg-primary-container disabled:bg-surface-container disabled:text-outline text-on-primary font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.99]"
             >
               <Send className="w-4 h-4" />
-              <span>Simpan &amp; Kirim ke Antrean</span>
+              <span>
+                {isSubmittingOrder ? 'Menyimpan Pesanan...' : 'Simpan & Kirim ke Antrean'}
+              </span>
             </button>
           </div>
         </div>

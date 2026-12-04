@@ -1,0 +1,178 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMenu(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'station', 'price', 'available', 'ingredientIds', 'imageTone', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'category', 'station', 'price', 'available', 'ingredientIds', 'imageTone', 'defaultTag', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category in ['Kopi & Artisan', 'Indomie & Nasi', 'Camilan & Toast', 'Teh & Dingin', 'Wedangan'] &&
+        data.station in ['barista', 'kitchen'] &&
+        data.price is number && data.price > 0 && data.price <= 10000000 &&
+        data.available is bool &&
+        data.ingredientIds is list && data.ingredientIds.size() <= 20 &&
+        data.imageTone in ['coffee', 'noodle', 'toast', 'tea', 'ginger', 'bottle'] &&
+        (!('defaultTag' in data) || (data.defaultTag is string && data.defaultTag.size() <= 40)) &&
+        data.createdAt is number && data.createdAt > 0;
+    }
+
+    function isValidIngredient(data) {
+      return data.keys().hasAll(['id', 'name', 'stockNote', 'available', 'station']) &&
+        data.keys().hasOnly(['id', 'name', 'stockNote', 'available', 'station']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.stockNote is string && data.stockNote.size() <= 200 &&
+        data.available is bool &&
+        data.station in ['barista', 'kitchen', 'umum'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['docId', 'id', 'trxId', 'customerName', 'orderNote', 'diningMode', 'items', 'subtotal', 'tax', 'total', 'paymentMethod', 'cashReceived', 'cashChange', 'status', 'createdAt', 'cashierName']) &&
+        data.keys().hasOnly(['docId', 'id', 'trxId', 'customerName', 'orderNote', 'diningMode', 'items', 'subtotal', 'tax', 'total', 'paymentMethod', 'cashReceived', 'cashChange', 'status', 'createdAt', 'startedAt', 'readyAt', 'completedAt', 'cashierName', 'sheetSynced']) &&
+        isValidId(data.docId) &&
+        data.id is string && data.id.size() >= 2 && data.id.size() <= 20 &&
+        data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 30 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        data.orderNote is string && data.orderNote.size() <= 300 &&
+        data.diningMode in ['dine-in', 'takeaway', 'ojol'] &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+        data.items[0] is map &&
+        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 100000000 &&
+        data.tax is number && data.tax >= 0 && data.tax <= 20000000 &&
+        data.total is number && data.total >= 0 && data.total <= 120000000 &&
+        data.paymentMethod in ['cash', 'qris'] &&
+        data.cashReceived is number && data.cashReceived >= 0 && data.cashReceived <= 120000000 &&
+        data.cashChange is number && data.cashChange >= 0 && data.cashChange <= 120000000 &&
+        data.status in ['pending', 'preparing', 'ready', 'completed'] &&
+        data.createdAt is number && data.createdAt > 0 &&
+        (!('startedAt' in data) || (data.startedAt is number && data.startedAt > 0)) &&
+        (!('readyAt' in data) || (data.readyAt is number && data.readyAt > 0)) &&
+        (!('completedAt' in data) || (data.completedAt is number && data.completedAt > 0)) &&
+        data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 60 &&
+        (!('sheetSynced' in data) || data.sheetSynced is bool);
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['id', 'orderId', 'customerName', 'rating', 'comment', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'orderId', 'customerName', 'rating', 'comment', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 20 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() <= 500 &&
+        data.createdAt is number && data.createdAt > 0;
+    }
+
+    function isValidNotice(data) {
+      return data.keys().hasAll(['id', 'itemName', 'status', 'note', 'createdAt', 'reporter']) &&
+        data.keys().hasOnly(['id', 'itemName', 'status', 'note', 'createdAt', 'reporter']) &&
+        isValidId(data.id) &&
+        data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120 &&
+        data.status in ['habis', 'tersedia'] &&
+        data.note is string && data.note.size() <= 300 &&
+        data.createdAt is number && data.createdAt > 0 &&
+        data.reporter is string && data.reporter.size() >= 1 && data.reporter.size() <= 60;
+    }
+
+    function isValidCounters(data) {
+      return data.keys().hasAll(['nextOrderSeq', 'nextTrxSeq']) &&
+        data.keys().hasOnly(['nextOrderSeq', 'nextTrxSeq']) &&
+        data.nextOrderSeq is number && data.nextOrderSeq >= 1 && data.nextOrderSeq <= 10000000 &&
+        data.nextTrxSeq is number && data.nextTrxSeq >= 1001 && data.nextTrxSeq <= 100000000;
+    }
+
+    function isValidQrisSetting(data) {
+      return data.keys().hasAll(['customQrisImage']) &&
+        data.keys().hasOnly(['customQrisImage']) &&
+        (data.customQrisImage == null || (
+          data.customQrisImage is string &&
+          data.customQrisImage.size() <= 600000 &&
+          data.customQrisImage.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        ));
+    }
+
+    match /menus/{menuId} {
+      allow get: if isValidId(menuId);
+      allow list: if request.query.limit != null && request.query.limit <= 500;
+      allow create: if isValidId(menuId) && isValidMenu(incoming()) && incoming().id == menuId;
+      allow update: if isValidId(menuId) && isValidMenu(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['available']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'station', 'price', 'available', 'imageTone'])
+        );
+      allow delete: if isValidId(menuId);
+    }
+
+    match /ingredients/{ingredientId} {
+      allow get: if isValidId(ingredientId);
+      allow list: if request.query.limit != null && request.query.limit <= 200;
+      allow create: if isValidId(ingredientId) && isValidIngredient(incoming()) && incoming().id == ingredientId;
+      allow update: if isValidId(ingredientId) && isValidIngredient(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['available', 'stockNote']);
+      allow delete: if false;
+    }
+
+    match /orders/{orderDocId} {
+      allow get: if isValidId(orderDocId);
+      allow list: if request.query.limit != null && request.query.limit <= 500;
+      allow create: if isValidId(orderDocId) && isValidOrder(incoming()) && incoming().docId == orderDocId;
+      allow update: if isValidId(orderDocId) && isValidOrder(incoming()) &&
+        incoming().docId == existing().docId &&
+        incoming().id == existing().id &&
+        incoming().trxId == existing().trxId &&
+        incoming().createdAt == existing().createdAt && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAt', 'readyAt', 'completedAt', 'items']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['items']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['sheetSynced'])
+        );
+      allow delete: if isValidId(orderDocId);
+    }
+
+    match /feedbacks/{feedbackId} {
+      allow get: if isValidId(feedbackId);
+      allow list: if request.query.limit != null && request.query.limit <= 300;
+      allow create: if isValidId(feedbackId) && isValidFeedback(incoming()) && incoming().id == feedbackId;
+      allow update: if false;
+      allow delete: if isValidId(feedbackId);
+    }
+
+    match /kitchenNotices/{noticeId} {
+      allow get: if isValidId(noticeId);
+      allow list: if request.query.limit != null && request.query.limit <= 100;
+      allow create: if isValidId(noticeId) && isValidNotice(incoming()) && incoming().id == noticeId;
+      allow update: if false;
+      allow delete: if isValidId(noticeId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if settingId in ['counters', 'qris'];
+      allow list: if false;
+      allow create, update: if (settingId == 'counters' && isValidCounters(incoming())) ||
+        (settingId == 'qris' && isValidQrisSetting(incoming()));
+      allow delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

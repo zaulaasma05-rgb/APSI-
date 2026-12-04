@@ -35,6 +35,7 @@ export interface MenuItem {
   ingredientIds: string[];
   defaultTag?: string;
   imageTone: 'coffee' | 'noodle' | 'toast' | 'tea' | 'ginger' | 'bottle';
+  createdAt?: number;
 }
 
 export interface CartItem {
@@ -58,6 +59,7 @@ export interface OrderItem {
 }
 
 export interface Order {
+  docId?: string;
   id: string; // e.g. "#001"
   trxId: string; // e.g. "#TRX-1001"
   customerName: string; // e.g. "Budi"

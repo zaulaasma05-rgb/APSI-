@@ -14,6 +14,7 @@ import KdsScreen from './KdsScreen';
 import TrackingScreen from './TrackingScreen';
 import OwnerRecapScreen from './OwnerRecapScreen';
 import ReceiptModal from './ReceiptModal';
+import FirestoreErrorBoundary from './FirestoreErrorBoundary';
 
 function WarkopShell() {
   const {
@@ -110,8 +111,10 @@ function WarkopShell() {
 
 export default function WarkopApp() {
   return (
-    <WarkopProvider>
-      <WarkopShell />
-    </WarkopProvider>
+    <FirestoreErrorBoundary>
+      <WarkopProvider>
+        <WarkopShell />
+      </WarkopProvider>
+    </FirestoreErrorBoundary>
   );
 }
