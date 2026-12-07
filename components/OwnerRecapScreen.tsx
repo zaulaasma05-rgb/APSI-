@@ -23,6 +23,7 @@ import {
   Trash2,
   Download,
   ImagePlus,
+  Pencil,
 } from 'lucide-react';
 import { MenuCategory, MenuStation, Order, PeriodFilter } from '@/types/warkop';
 import { useWarkop } from '@/context/WarkopContext';
@@ -43,6 +44,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     toggleMenuAvailability,
     toggleIngredientAvailability,
     addMenuItem,
+    updateMenuItem,
     deleteMenuItem,
     lockOwnerSession,
     resetKasirCodeByOwner,
@@ -86,6 +88,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
   const [newMenuStation, setNewMenuStation] = useState<MenuStation>('barista');
   const [newMenuPrice, setNewMenuPrice] = useState('15000');
   const [newMenuImage, setNewMenuImage] = useState<string | undefined>(undefined);
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
   const [isAddingMenu, setIsAddingMenu] = useState(false);
 
   // Strictly filter real Kasir orders by selected period
@@ -314,6 +317,26 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     reader.readAsDataURL(file);
   };
 
+  const openAddMenuModal = () => {
+    setEditingMenuId(null);
+    setNewMenuName('');
+    setNewMenuCategory('Kopi & Artisan');
+    setNewMenuStation('barista');
+    setNewMenuPrice('15000');
+    setNewMenuImage(undefined);
+    setAddModalOpen(true);
+  };
+
+  const openEditMenuModal = (item: (typeof menuItems)[number]) => {
+    setEditingMenuId(item.id);
+    setNewMenuName(item.name);
+    setNewMenuCategory(item.category);
+    setNewMenuStation(item.station);
+    setNewMenuPrice(String(item.price));
+    setNewMenuImage(item.imageUrl);
+    setAddModalOpen(true);
+  };
+
   const handleCreateMenu = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isAddingMenu) return;
@@ -325,18 +348,30 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     const createdName = newMenuName.trim();
     setIsAddingMenu(true);
     try {
-      await addMenuItem({
-        name: createdName,
-        category: newMenuCategory,
-        station: newMenuStation,
-        price: priceNum,
-        imageUrl: newMenuImage,
-      });
+      if (editingMenuId) {
+        await updateMenuItem(editingMenuId, {
+          name: createdName,
+          category: newMenuCategory,
+          station: newMenuStation,
+          price: priceNum,
+          imageUrl: newMenuImage ?? null,
+        });
+        showToast(`Menu "${createdName}" berhasil diperbarui.`, 'success');
+      } else {
+        await addMenuItem({
+          name: createdName,
+          category: newMenuCategory,
+          station: newMenuStation,
+          price: priceNum,
+          imageUrl: newMenuImage,
+        });
+        showToast(`Menu "${createdName}" ditambahkan ke daftar kasir.`, 'success');
+      }
+      setEditingMenuId(null);
       setNewMenuName('');
       setNewMenuPrice('15000');
       setNewMenuImage(undefined);
       setAddModalOpen(false);
-      showToast(`Menu "${createdName}" ditambahkan ke daftar kasir.`, 'success');
     } catch {
       showToast('Gagal menyimpan menu ke database. Periksa koneksi internet.', 'warning');
     } finally {
@@ -863,7 +898,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
             </div>
             <button
               type="button"
-              onClick={() => setAddModalOpen(true)}
+              onClick={openAddMenuModal}
               className="px-3 py-1.5 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -982,6 +1017,15 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                         </button>
                         <button
                           type="button"
+                          onClick={() => openEditMenuModal(item)}
+                          aria-label={`Edit menu ${item.name}`}
+                          title={`Edit ${item.name}`}
+                          className="p-1.5 rounded-lg text-on-surface-variant hover:text-primary hover:bg-primary-fixed/40 transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             deleteMenuItem(item.id);
                             showToast(`Menu "${item.name}" dihapus.`, 'info');
@@ -1094,7 +1138,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display font-bold text-base text-on-surface">
-                Tambah Menu Baru ke Kasir
+                {editingMenuId ? 'Edit Menu Kasir' : 'Tambah Menu Baru ke Kasir'}
               </h3>
               <button
                 type="button"
@@ -1207,7 +1251,11 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                 disabled={isAddingMenu}
                 className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold disabled:opacity-60"
               >
-                {isAddingMenu ? 'Menyimpan...' : 'Simpan Menu'}
+                {isAddingMenu
+                  ? 'Menyimpan...'
+                  : editingMenuId
+                  ? 'Simpan Perubahan'
+                  : 'Simpan Menu'}
               </button>
             </div>
           </form>

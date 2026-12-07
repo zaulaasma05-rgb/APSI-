@@ -101,6 +101,16 @@ interface WarkopContextValue {
     price: number;
     imageUrl?: string;
   }) => Promise<void>;
+  updateMenuItem: (
+    menuId: string,
+    patch: {
+      name: string;
+      category: MenuCategory;
+      station: MenuStation;
+      price: number;
+      imageUrl?: string | null;
+    }
+  ) => Promise<void>;
   deleteMenuItem: (menuId: string) => void;
   submitFeedback: (
     orderId: string,
@@ -812,6 +822,46 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const updateMenuItem = useCallback(
+    async (
+      menuId: string,
+      patch: {
+        name: string;
+        category: MenuCategory;
+        station: MenuStation;
+        price: number;
+        imageUrl?: string | null;
+      }
+    ) => {
+      const toneMap: Record<MenuCategory, MenuItem['imageTone']> = {
+        'Kopi & Artisan': 'coffee',
+        'Indomie & Nasi': 'noodle',
+        'Camilan & Toast': 'toast',
+        'Teh & Dingin': 'tea',
+        Wedangan: 'ginger',
+      };
+      const updatePayload: Record<string, unknown> = {
+        name: patch.name.trim(),
+        category: patch.category,
+        station: patch.station,
+        price: patch.price,
+        imageTone: toneMap[patch.category],
+      };
+      if (patch.imageUrl === null) {
+        updatePayload.imageUrl = deleteField();
+      } else if (patch.imageUrl) {
+        updatePayload.imageUrl = patch.imageUrl;
+      }
+
+      try {
+        await updateDoc(doc(db, 'menus', menuId), updatePayload);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `menus/${menuId}`);
+      }
+    },
+    []
+  );
+
   const deleteMenuItem = useCallback((menuId: string) => {
     void (async () => {
       try {
@@ -1358,6 +1408,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         toggleMenuAvailability,
         toggleIngredientAvailability,
         addMenuItem,
+        updateMenuItem,
         deleteMenuItem,
         submitFeedback,
         resetAppData,

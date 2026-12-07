@@ -120,7 +120,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt && (
           incoming().diff(existing()).affectedKeys().hasOnly(['available']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'station', 'price', 'available', 'imageTone'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'station', 'price', 'available', 'imageTone', 'imageUrl'])
         );
       allow delete: if isValidId(menuId);
     }
