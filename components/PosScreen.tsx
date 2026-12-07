@@ -75,7 +75,6 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
   const [cart, setCart] = useState<CartItem[]>([]);
 
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [applyTax, setApplyTax] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [cashInput, setCashInput] = useState<string>('');
   const [qrisConfirmed, setQrisConfirmed] = useState(false);
@@ -123,8 +122,7 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
     () => cart.reduce((acc, item) => acc + item.price * item.quantity, 0),
     [cart]
   );
-  const tax = applyTax ? Math.round(subtotal * 0.1) : 0;
-  const total = subtotal + tax;
+  const total = subtotal;
 
   const parsedCash = Number(cashInput.replace(/\D/g, '')) || 0;
   const cashChange = Math.max(0, parsedCash - total);
@@ -240,7 +238,7 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
         cart,
         paymentMethod,
         cashReceived: paymentMethod === 'cash' ? parsedCash : total,
-        applyTax,
+        applyTax: false,
         cashierName: cashierName.trim() || 'Staf Kasir',
       });
 
@@ -799,20 +797,6 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
               <span>Subtotal</span>
               <span className="font-semibold text-on-surface tabular-nums">
                 {formatRupiah(subtotal)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-on-surface-variant">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={applyTax}
-                  onChange={(e) => setApplyTax(e.target.checked)}
-                  className="rounded accent-primary"
-                />
-                <span>PB1 Restoran (10%)</span>
-              </label>
-              <span className="font-semibold text-on-surface tabular-nums">
-                {formatRupiah(tax)}
               </span>
             </div>
             <div className="flex items-baseline justify-between pt-2 mt-1 border-t border-surface-container">

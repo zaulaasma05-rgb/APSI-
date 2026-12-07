@@ -568,8 +568,8 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   const createOrder = useCallback(
     async (input: CreateOrderInput): Promise<Order> => {
       const subtotal = input.cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
-      const tax = input.applyTax ? Math.round(subtotal * 0.1) : 0;
-      const total = subtotal + tax;
+      const tax = 0;
+      const total = subtotal;
       const cashReceived = input.paymentMethod === 'cash' ? input.cashReceived : total;
       const cashChange = input.paymentMethod === 'cash' ? Math.max(0, cashReceived - total) : 0;
       const ts = Date.now();
