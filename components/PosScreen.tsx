@@ -502,7 +502,12 @@ export default function PosScreen({ onOrderCreated }: PosScreenProps) {
                   >
                     <div className="flex flex-col gap-2.5">
                       <div className="relative">
-                        <MenuVisual tone={item.imageTone} available={available} />
+                        <MenuVisual
+                          tone={item.imageTone}
+                          available={available}
+                          label={item.name}
+                          imageUrl={item.imageUrl}
+                        />
                         <div className="absolute top-2 left-2">
                           {available ? (
                             <span className="inline-flex items-center gap-1 bg-white/95 text-primary text-[11px] font-bold px-2 py-0.5 rounded-lg shadow-xs">

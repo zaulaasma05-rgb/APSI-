@@ -35,6 +35,7 @@ export interface MenuItem {
   ingredientIds: string[];
   defaultTag?: string;
   imageTone: 'coffee' | 'noodle' | 'toast' | 'tea' | 'ginger' | 'bottle';
+  imageUrl?: string;
   createdAt?: number;
 }
 

@@ -378,6 +378,8 @@ export default function TrackingScreen() {
                           tone={matchedMenu?.imageTone || 'coffee'}
                           available={true}
                           size="sm"
+                          label={item.name}
+                          imageUrl={matchedMenu?.imageUrl}
                         />
                         <div className="flex flex-col min-w-0">
                           <span className="font-semibold text-sm text-on-surface">

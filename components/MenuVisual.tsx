@@ -16,6 +16,7 @@ interface MenuVisualProps {
   available: boolean;
   size?: 'sm' | 'md';
   label?: string;
+  imageUrl?: string;
 }
 
 export default function MenuVisual({
@@ -23,6 +24,7 @@ export default function MenuVisual({
   available,
   size = 'md',
   label,
+  imageUrl,
 }: MenuVisualProps) {
   const config: Record<
     MenuItem['imageTone'],
@@ -77,11 +79,19 @@ export default function MenuVisual({
   if (size === 'sm') {
     return (
       <div
-        className={`w-12 h-12 rounded-lg bg-gradient-to-br ${current.bg} flex items-center justify-center shrink-0 ${
+        className={`w-12 h-12 rounded-lg bg-gradient-to-br ${current.bg} flex items-center justify-center shrink-0 overflow-hidden ${
           !available ? 'grayscale opacity-60' : ''
         }`}
       >
-        <IconComp className={`w-5 h-5 ${current.iconColor}`} />
+        {imageUrl ? (
+          <img
+            src={imageUrl}
+            alt={label || current.subtitle}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <IconComp className={`w-5 h-5 ${current.iconColor}`} />
+        )}
       </div>
     );
   }
@@ -92,12 +102,22 @@ export default function MenuVisual({
         !available ? 'grayscale opacity-65' : ''
       }`}
     >
-      <div className="w-12 h-12 rounded-full bg-white/85 backdrop-blur-xs flex items-center justify-center shadow-xs">
-        <IconComp className={`w-6 h-6 ${current.iconColor}`} />
-      </div>
-      <span className="mt-1.5 text-[11px] font-medium text-on-surface-variant/85">
-        {label || current.subtitle}
-      </span>
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt={label || current.subtitle}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <>
+          <div className="w-12 h-12 rounded-full bg-white/85 backdrop-blur-xs flex items-center justify-center shadow-xs">
+            <IconComp className={`w-6 h-6 ${current.iconColor}`} />
+          </div>
+          <span className="mt-1.5 text-[11px] font-medium text-on-surface-variant/85">
+            {label || current.subtitle}
+          </span>
+        </>
+      )}
     </div>
   );
 }

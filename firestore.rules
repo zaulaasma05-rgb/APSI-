@@ -19,7 +19,7 @@ service cloud.firestore {
 
     function isValidMenu(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'station', 'price', 'available', 'ingredientIds', 'imageTone', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'name', 'category', 'station', 'price', 'available', 'ingredientIds', 'imageTone', 'defaultTag', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'category', 'station', 'price', 'available', 'ingredientIds', 'imageTone', 'imageUrl', 'defaultTag', 'createdAt']) &&
         isValidId(data.id) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.category in ['Kopi & Artisan', 'Indomie & Nasi', 'Camilan & Toast', 'Teh & Dingin', 'Wedangan'] &&
@@ -28,6 +28,11 @@ service cloud.firestore {
         data.available is bool &&
         data.ingredientIds is list && data.ingredientIds.size() <= 20 &&
         data.imageTone in ['coffee', 'noodle', 'toast', 'tea', 'ginger', 'bottle'] &&
+        (!('imageUrl' in data) || (
+          data.imageUrl is string &&
+          data.imageUrl.size() <= 600000 &&
+          data.imageUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        )) &&
         (!('defaultTag' in data) || (data.defaultTag is string && data.defaultTag.size() <= 40)) &&
         data.createdAt is number && data.createdAt > 0;
     }

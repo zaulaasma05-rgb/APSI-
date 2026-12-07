@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   Trash2,
   Download,
+  ImagePlus,
 } from 'lucide-react';
 import { MenuCategory, MenuStation, Order, PeriodFilter } from '@/types/warkop';
 import { useWarkop } from '@/context/WarkopContext';
@@ -84,6 +85,7 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
   const [newMenuCategory, setNewMenuCategory] = useState<MenuCategory>('Kopi & Artisan');
   const [newMenuStation, setNewMenuStation] = useState<MenuStation>('barista');
   const [newMenuPrice, setNewMenuPrice] = useState('15000');
+  const [newMenuImage, setNewMenuImage] = useState<string | undefined>(undefined);
   const [isAddingMenu, setIsAddingMenu] = useState(false);
 
   // Strictly filter real Kasir orders by selected period
@@ -272,6 +274,46 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
     setPendingSheetAction(null);
   };
 
+  const handleMenuImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Pilih file gambar (JPG, PNG, atau WebP).', 'warning');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.78);
+        if (compressed.length > 550000) {
+          showToast('Ukuran foto terlalu besar setelah dikompres. Pilih foto lain.', 'warning');
+          return;
+        }
+        setNewMenuImage(compressed);
+      };
+      img.onerror = () => {
+        showToast('Gagal membaca file gambar.', 'warning');
+      };
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleCreateMenu = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isAddingMenu) return;
@@ -288,9 +330,11 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
         category: newMenuCategory,
         station: newMenuStation,
         price: priceNum,
+        imageUrl: newMenuImage,
       });
       setNewMenuName('');
       setNewMenuPrice('15000');
+      setNewMenuImage(undefined);
       setAddModalOpen(false);
       showToast(`Menu "${createdName}" ditambahkan ke daftar kasir.`, 'success');
     } catch {
@@ -1115,6 +1159,39 @@ export default function OwnerRecapScreen({ onOpenReceipt }: OwnerRecapScreenProp
                   className="px-3 py-2 rounded-xl bg-surface-low border border-outline-variant/60 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </label>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="font-semibold text-on-surface">Foto Menu (Opsional)</span>
+                {newMenuImage ? (
+                  <div className="relative w-full h-32 rounded-xl overflow-hidden border border-outline-variant/60 bg-surface-low">
+                    <img
+                      src={newMenuImage}
+                      alt="Preview foto menu"
+                      className="w-full h-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewMenuImage(undefined)}
+                      className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-on-surface/80 text-surface text-[11px] font-semibold hover:bg-error transition-colors"
+                    >
+                      Hapus Foto
+                    </button>
+                  </div>
+                ) : (
+                  <label className="flex items-center justify-center gap-2 px-3 py-3 rounded-xl border border-dashed border-outline-variant bg-surface-low hover:bg-surface-container cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4 text-primary" />
+                    <span className="text-xs font-semibold text-on-surface-variant">
+                      Pilih Foto Menu (JPG/PNG/WebP)
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleMenuImageChange}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">

@@ -99,6 +99,7 @@ interface WarkopContextValue {
     category: MenuCategory;
     station: MenuStation;
     price: number;
+    imageUrl?: string;
   }) => Promise<void>;
   deleteMenuItem: (menuId: string) => void;
   submitFeedback: (
@@ -773,7 +774,13 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addMenuItem = useCallback(
-    async (item: { name: string; category: MenuCategory; station: MenuStation; price: number }) => {
+    async (item: {
+      name: string;
+      category: MenuCategory;
+      station: MenuStation;
+      price: number;
+      imageUrl?: string;
+    }) => {
       const toneMap: Record<MenuCategory, MenuItem['imageTone']> = {
         'Kopi & Artisan': 'coffee',
         'Indomie & Nasi': 'noodle',
@@ -792,6 +799,7 @@ export function WarkopProvider({ children }: { children: React.ReactNode }) {
         available: true,
         ingredientIds: [],
         imageTone: toneMap[item.category],
+        ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
         createdAt: ts,
       };
 
